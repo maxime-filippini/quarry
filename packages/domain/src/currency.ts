@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Schema, SchemaTransformation } from "effect";
 
 export const ISO_4217_CURRENCIES = [
   { iso: "AED", name: "UAE Dirham" },
@@ -165,9 +165,10 @@ const CURRENCY_NAMES = Array.from(
   new Set(ISO_4217_CURRENCIES.map((c) => c.name)),
 ) as readonly CurrencyEntry["name"][];
 
-const CURRENCY_NAME_BY_CODE = new Map<string, string>(
-  ISO_4217_CURRENCIES.map((c) => [c.iso, c.name]),
-);
+const CURRENCY_BY_CODE = Object.fromEntries(ISO_4217_CURRENCIES.map((c) => [c.iso, c])) as Record<
+  CurrencyCode,
+  Currency
+>;
 
 export const CurrencyCode = Schema.Literals(CURRENCY_CODES);
 export type CurrencyCode = typeof CurrencyCode.Type;
@@ -180,7 +181,7 @@ export const Currency = Schema.Struct({
   name: CurrencyName,
 }).pipe(
   Schema.refine(
-    (entry): entry is CurrencyEntry => CURRENCY_NAME_BY_CODE.get(entry.iso) === entry.name,
+    (entry): entry is CurrencyEntry => CURRENCY_BY_CODE[entry.iso].name === entry.name,
     {
       identifier: "Currency",
       message: "Currency name must match its ISO 4217 code",
@@ -191,3 +192,15 @@ export type Currency = typeof Currency.Type;
 
 export const CurrencyList = Schema.Array(Currency);
 export type CurrencyList = typeof CurrencyList.Type;
+
+export const currencyFromCode = (code: CurrencyCode): Currency => CURRENCY_BY_CODE[code];
+
+export const CurrencyFromCode = CurrencyCode.pipe(
+  Schema.decodeTo(
+    Currency,
+    SchemaTransformation.transform<typeof Currency.Encoded, CurrencyCode>({
+      decode: currencyFromCode,
+      encode: (currency) => currency.iso,
+    }),
+  ),
+);
