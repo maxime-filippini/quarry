@@ -223,7 +223,7 @@ importers:
         specifier: 'catalog:'
         version: 1.8.0(@types/node@26.6.11)(@vitest/ui@5.1.1)(yaml@2.9.1)
 
-  infra/data-service-re:
+  infra/quarry:
     dependencies:
       '@alchemy.run/cloudflare':
         specifier: 'catalog:'

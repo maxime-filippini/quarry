@@ -5,7 +5,7 @@ import { RawMarketDataBucket } from "./src/buckets.ts";
 import Worker from "./src/worker.ts";
 
 export default Alchemy.Stack(
-  "DataService",
+  "Quarry",
   {
     providers: Cloudflare.providers(),
     state: Cloudflare.state(),
