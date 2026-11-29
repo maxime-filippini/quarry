@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import { areDatesUnique, IsoDate } from "#/date.ts";
 import { DataProviderId } from "#/data_provider.ts";
 import { PositiveFinite } from "#/numbers.ts";
-import { Currency } from "../../currency.ts";
+import { Currency } from "#/currency.ts";
 
 const TAG = "FxRate";
 

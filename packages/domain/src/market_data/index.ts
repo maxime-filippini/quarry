@@ -23,3 +23,5 @@ export const ProviderSymbolMapping = Schema.Struct({
   symbol: Schema.NonEmptyString,
 });
 export type ProviderSymbolMapping = typeof ProviderSymbolMapping.Type;
+
+export { DailyEodDataset, FxRateDataset, MarketDatasetTarget };
