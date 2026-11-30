@@ -195,6 +195,9 @@ catalogs:
     '@effect/platform-node':
       specifier: ^4.1.6
       version: 4.1.7
+    '@quarry/domain':
+      specifier: workspace:*
+      version: workspace:*
     '@types/node':
       specifier: ^26.6.11
       version: 26.6.11
@@ -247,6 +250,9 @@ importers:
 
   packages/data:
     dependencies:
+      '@quarry/domain':
+        specifier: 'catalog:'
+        version: link:../domain
       effect:
         specifier: 'catalog:'
         version: 4.1.7
