@@ -256,6 +256,10 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.1.7
+    devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.1.7(effect@4.1.7)(redis@6.4.0)
 
   packages/domain:
     dependencies:

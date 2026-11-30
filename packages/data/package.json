@@ -19,5 +19,8 @@
   "dependencies": {
     "@quarry/domain": "catalog:",
     "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:"
   }
 }
