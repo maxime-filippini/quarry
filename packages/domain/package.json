@@ -1,14 +1,18 @@
 {
-  "name": "domain",
+  "name": "@quarry/domain",
   "version": "1.0.0",
   "description": "",
   "keywords": [],
   "license": "ISC",
   "author": "",
   "type": "module",
-  "main": "index.js",
   "imports": {
     "#/*": "./src/*"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./market_data": "./src/market_data/index.ts",
+    "./*": "./src/*.ts"
   },
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1"
