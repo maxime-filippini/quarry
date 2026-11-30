@@ -28,3 +28,4 @@ export const DailyEodDataset = Schema.TaggedStruct(TAG, {
 export const DailyEodTarget = Schema.TaggedStruct(TAG, {
   asset: SecurityAsset,
 });
+export type DailyEodTarget = typeof DailyEodTarget.Type;
