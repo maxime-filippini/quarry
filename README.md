@@ -1,29 +1,48 @@
-# Vite+ Monorepo Starter
+# Quarry
 
-A starter for creating a Vite+ monorepo.
+Market data ingestion, portfolio snapshots, and financial analytics pipeline.
 
-## Development
+## Project structure
 
-- Check everything is ready:
-
-```bash
-vp run ready
+```text
+packages/
+  domain/       Pure domain schemas & logic
+apps/
+  quarry/       Data ingestion, processing & computation service
+  web/          Web UI
+infra/
+  quarry/       Cloudflare infrastructure stack
 ```
 
-- Run the tests:
+## Commands
+
+### Workspace
 
 ```bash
-vp run -r test
+vp install                      # install dependencies
+vp check                        # format, lint (incl. import/no-cycle) & type check
+vp check --fix                  # auto-fix formatting & lint issues
+vp check packages/domain        # check a single package
+vp run -r test                  # run tests across all workspaces
+vp run -r build                 # build all workspaces
+vp run ready                    # check + test + build
 ```
 
-- Build the monorepo:
+### Scripts
 
 ```bash
-vp run -r build
+vpx <file.ts>                   # run a TypeScript file directly
 ```
 
-- Run the development server:
+### Infrastructure (Alchemy)
 
 ```bash
-vp run dev
+vp run infra:state              # list stacks in the Alchemy state store
+vp run infra:state -r           # list all state entries recursively
+vp run infra:state <path>       # inspect a specific stack/stage path
+
+pnpm --dir infra/quarry exec alchemy dev      # run infra locally
+pnpm --dir infra/quarry exec alchemy plan     # preview infrastructure changes
+pnpm --dir infra/quarry exec alchemy deploy   # deploy stack
+pnpm --dir infra/quarry exec alchemy destroy  # tear down stack
 ```
