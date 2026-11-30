@@ -7,9 +7,7 @@
   "author": "",
   "type": "module",
   "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
-  },
+  "scripts": {},
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
     "@effect/platform-bun": "catalog:",
