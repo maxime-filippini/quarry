@@ -1,4 +1,4 @@
-import { IsoDate } from "@quarry/domain";
+import { FxPair, IsoDate } from "@quarry/domain";
 import { Schema } from "effect";
 
 const EODHD_SYMBOL_PATTERN = /^[A-Z0-9][A-Z0-9_-]*\.[A-Z0-9]+$/;
@@ -8,6 +8,9 @@ export const EodhdSymbol = Schema.String.pipe(
   Schema.brand("EodhdSymbol"),
 );
 export type EodhdSymbol = typeof EodhdSymbol.Type;
+
+export const fxPairToEodhdSymbol = (pair: FxPair): EodhdSymbol =>
+  Schema.decodeUnknownSync(EodhdSymbol)(`${pair.baseCurrency.iso}${pair.quoteCurrency.iso}.FOREX`);
 
 /* Everything but date could theoretically be null coming from the API. 
 Record validation takes place in domain code.*/

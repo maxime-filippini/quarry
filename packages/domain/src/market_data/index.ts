@@ -1,27 +1,57 @@
 import { Schema } from "effect";
-import { DataProviderId } from "#/data_provider.ts";
-import { DailyEodDataset } from "#/market_data/datasets/daily_eod.ts";
-import { FxRateDataset } from "#/market_data/datasets/fx_rate.ts";
-import { MarketDatasetTarget } from "#/market_data/target.ts";
+import { SecurityAsset } from "#/asset.ts";
+import { eodPricesDatasetDefinition } from "#/market_data/datasets/eod_prices.ts";
+import { FxPair, fxRateDatasetDefinition } from "#/market_data/datasets/fx_rate.ts";
 
-export const MarketDataset = Schema.Union([DailyEodDataset, FxRateDataset]).pipe(
-  Schema.toTaggedUnion("_tag"),
-);
+export * from "#/market_data/dataset.ts";
+export * from "#/market_data/datasets/eod_prices.ts";
+export * from "#/market_data/datasets/fx_rate.ts";
+export * from "#/market_data/errors.ts";
+export * from "#/market_data/validation.ts";
+
+export const MARKET_DATASETS = {
+  [eodPricesDatasetDefinition.id]: eodPricesDatasetDefinition,
+  [fxRateDatasetDefinition.id]: fxRateDatasetDefinition,
+} as const;
+
+export type MarketDatasetRegistry = typeof MARKET_DATASETS;
+export type MarketDatasetId = keyof MarketDatasetRegistry;
+
+const MARKET_DATASET_IDS = Object.keys(MARKET_DATASETS) as [MarketDatasetId, ...MarketDatasetId[]];
+
+export const MarketDatasetId = Schema.Literals(MARKET_DATASET_IDS);
+
+export type MarketDatasetSubject<K extends MarketDatasetId = MarketDatasetId> =
+  MarketDatasetRegistry[K]["subject"]["Type"];
+
+export type MarketDatasetParams<K extends MarketDatasetId = MarketDatasetId> =
+  MarketDatasetRegistry[K]["params"]["Type"];
+
+export const MarketDataset = Schema.Union([
+  MARKET_DATASETS.eod_prices.dataset,
+  MARKET_DATASETS.fx_rate.dataset,
+]).pipe(Schema.toTaggedUnion("_tag"));
 export type MarketDataset = typeof MarketDataset.Type;
 
-export const MarketDatasetKind = Schema.Literals(MarketDatasetTarget.discriminants);
-export type MarketDatasetKind = typeof MarketDatasetKind.Type;
+export const marketDatasetKey = <K extends MarketDatasetId>(
+  dataset: K,
+  subject: MarketDatasetSubject<K>,
+): string => {
+  const entry = MARKET_DATASETS[dataset] as {
+    readonly key: (subject: MarketDatasetSubject<K>) => string;
+  };
+  return entry.key(subject);
+};
 
-export const marketDatasetKey = MarketDatasetTarget.match({
-  DailyEod: ({ asset }) => `daily-eod-prices/${asset.id}`,
-  FxRate: ({ pair }) => `daily-fx-rates/${pair.baseCurrency.iso}-${pair.quoteCurrency.iso}`,
-});
+export const MarketSubject = Schema.Union([SecurityAsset, FxPair]);
+export type MarketSubject = typeof MarketSubject.Type;
 
-export const ProviderSymbolMapping = Schema.Struct({
-  provider: DataProviderId,
-  target: MarketDatasetTarget,
-  symbol: Schema.NonEmptyString,
-});
-export type ProviderSymbolMapping = typeof ProviderSymbolMapping.Type;
+// Compile-time guard ensuring MarketDataset stays in sync with MARKET_DATASETS
+type AssertTrue<T extends true> = T;
+type AssertSameKeys<A, B> = [Exclude<A, B>] extends [never]
+  ? [Exclude<B, A>] extends [never]
+    ? true
+    : never
+  : never;
 
-export { DailyEodDataset, FxRateDataset, MarketDatasetTarget };
+type _MarketDatasetSyncCheck = AssertTrue<AssertSameKeys<MarketDatasetId, MarketDataset["_tag"]>>;

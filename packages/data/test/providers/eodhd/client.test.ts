@@ -102,6 +102,37 @@ describe("EodhdClient", () => {
     expect(bars).toEqual(payload);
   });
 
+  it("fetches and decodes EOD bars for a FOREX pair symbol", async () => {
+    let capturedUrl: URL | undefined;
+    const fxSymbol = Schema.decodeUnknownSync(EodhdSymbol)("EURUSD.FOREX");
+
+    const payload = [
+      {
+        date: "2026-01-02",
+        open: 1.17442,
+        high: 1.17653,
+        low: 1.17139,
+        close: 1.17235,
+        adjusted_close: 1.17235,
+        volume: 0,
+      },
+    ];
+
+    const bars = await runWithClient(
+      Effect.gen(function* () {
+        const client = yield* EodhdClient;
+        return yield* client.getEod({ symbol: fxSymbol, from: FROM, to: TO });
+      }),
+      (req, url) => {
+        capturedUrl = url;
+        return Effect.succeed(jsonResponse(req, payload));
+      },
+    );
+
+    expect(capturedUrl?.pathname).toBe("/api/eod/EURUSD.FOREX");
+    expect(bars).toEqual(payload);
+  });
+
   it("respects EODHD_BASE_URL config override", async () => {
     let capturedUrl: URL | undefined;
 

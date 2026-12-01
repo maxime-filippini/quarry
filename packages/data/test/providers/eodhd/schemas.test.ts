@@ -1,9 +1,24 @@
+import { currencyFromCode, FxPair } from "@quarry/domain";
 import { Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
-import { EodhdEodPriceBar, EodhdSymbol } from "#/providers/eodhd/schemas.ts";
+import { EodhdEodPriceBar, EodhdSymbol, fxPairToEodhdSymbol } from "#/providers/eodhd/schemas.ts";
 
 const decodeSymbol = Schema.decodeUnknownSync(EodhdSymbol);
 const decodeBar = Schema.decodeUnknownSync(EodhdEodPriceBar);
+
+describe("fxPairToEodhdSymbol", () => {
+  it.each([
+    ["EUR", "USD", "EURUSD.FOREX"],
+    ["USD", "EUR", "USDEUR.FOREX"],
+    ["GBP", "JPY", "GBPJPY.FOREX"],
+  ] as const)("maps %s/%s to %s", (base, quote, expected) => {
+    const pair = FxPair.make({
+      baseCurrency: currencyFromCode(base),
+      quoteCurrency: currencyFromCode(quote),
+    });
+    expect(fxPairToEodhdSymbol(pair)).toBe(expected);
+  });
+});
 
 describe("EodhdSymbol", () => {
   it.each(["AAPL.US", "BRK-B.US", "VWCE.XETRA", "0700.HK", "EURUSD.FOREX", "GSPC.INDX"])(

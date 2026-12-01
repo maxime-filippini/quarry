@@ -4,12 +4,17 @@ import { AssetId, CashAsset, SecurityAsset } from "#/asset.ts";
 import { currencyFromCode } from "#/currency.ts";
 import { DataProviderId } from "#/data_provider.ts";
 import { IsoDate } from "#/date.ts";
-import { DailyEodDataset, DailyEodTarget } from "#/market_data/datasets/daily_eod.ts";
-import { FxPair, FxRateDataset, FxRateTarget } from "#/market_data/datasets/fx_rate.ts";
-import { marketDatasetKey } from "#/market_data/index.ts";
+import { EodPricesDataset } from "#/market_data/datasets/eod_prices.ts";
+import { FxPair, FxPairFromString, FxRateDataset } from "#/market_data/datasets/fx_rate.ts";
 import {
-  portfoliosTargetsForDataset,
-  portfolioTargetsForDataset,
+  MARKET_DATASETS,
+  MarketDataset,
+  MarketDatasetId,
+  marketDatasetKey,
+} from "#/market_data/index.ts";
+import {
+  portfoliosSubjectsForDataset,
+  portfolioSubjectsForDataset,
 } from "#/market_data/requirements.ts";
 import {
   CashHolding,
@@ -23,9 +28,12 @@ const decodeDate = Schema.decodeUnknownSync(IsoDate);
 const decodeAssetId = Schema.decodeUnknownSync(AssetId);
 const decodeProviderId = Schema.decodeUnknownSync(DataProviderId);
 const decodePortfolioId = Schema.decodeUnknownSync(PortfolioId);
-const decodeDailyEodDataset = Schema.decodeUnknownSync(DailyEodDataset);
+const decodeEodPricesDataset = Schema.decodeUnknownSync(EodPricesDataset);
 const decodeFxPair = Schema.decodeUnknownSync(FxPair);
+const decodeFxPairFromString = Schema.decodeUnknownSync(FxPairFromString);
+const encodeFxPairToString = Schema.encodeSync(FxPairFromString);
 const decodeFxRateDataset = Schema.decodeUnknownSync(FxRateDataset);
+const decodeDatasetId = Schema.decodeUnknownSync(MarketDatasetId);
 
 const usd = currencyFromCode("USD");
 const eur = currencyFromCode("EUR");
@@ -61,11 +69,11 @@ const eurCash = CashAsset.make({
   kind: "cash",
 });
 
-describe("DailyEodDataset", () => {
+describe("EodPricesDataset", () => {
   it("accepts valid observations including zero volume and omitted optional fields", () => {
-    const dataset = decodeDailyEodDataset({
-      _tag: "DailyEod",
-      asset: aapl,
+    const dataset = decodeEodPricesDataset({
+      _tag: "eod_prices",
+      subject: aapl,
       providerId: decodeProviderId("eodhd"),
       observations: [
         { date: decodeDate("2026-01-02"), close: 241.8, volume: 0 },
@@ -86,9 +94,9 @@ describe("DailyEodDataset", () => {
 
   it("rejects duplicate dates, non-positive close, and negative volume", () => {
     expect(() =>
-      decodeDailyEodDataset({
-        _tag: "DailyEod",
-        asset: aapl,
+      decodeEodPricesDataset({
+        _tag: "eod_prices",
+        subject: aapl,
         providerId: decodeProviderId("eodhd"),
         observations: [
           { date: decodeDate("2026-01-02"), close: 240 },
@@ -98,18 +106,18 @@ describe("DailyEodDataset", () => {
     ).toThrow(/Duplicate date in EOD price series/);
 
     expect(() =>
-      decodeDailyEodDataset({
-        _tag: "DailyEod",
-        asset: aapl,
+      decodeEodPricesDataset({
+        _tag: "eod_prices",
+        subject: aapl,
         providerId: decodeProviderId("eodhd"),
         observations: [{ date: decodeDate("2026-01-02"), close: 0 }],
       }),
     ).toThrow();
 
     expect(() =>
-      decodeDailyEodDataset({
-        _tag: "DailyEod",
-        asset: aapl,
+      decodeEodPricesDataset({
+        _tag: "eod_prices",
+        subject: aapl,
         providerId: decodeProviderId("eodhd"),
         observations: [{ date: decodeDate("2026-01-02"), close: 240, volume: -1 }],
       }),
@@ -117,9 +125,24 @@ describe("DailyEodDataset", () => {
   });
 });
 
-describe("FxPair and FxRateDataset", () => {
+describe("FxPair, FxPairFromString, and FxRateDataset", () => {
   it("rejects an FX pair with identical base and quote currencies", () => {
     expect(() => decodeFxPair({ baseCurrency: eur, quoteCurrency: eur })).toThrow(
+      /base and quote currencies must differ/,
+    );
+  });
+
+  it("round-trips valid BASE-QUOTE strings via FxPairFromString", () => {
+    const pair = decodeFxPairFromString("EUR-USD");
+    expect(pair).toEqual({ baseCurrency: eur, quoteCurrency: usd });
+    expect(encodeFxPairToString(pair)).toBe("EUR-USD");
+  });
+
+  it("rejects malformed, unknown-currency, or identical-currency FX pair strings", () => {
+    expect(() => decodeFxPairFromString("EURUSD")).toThrow(/BASE-QUOTE/);
+    expect(() => decodeFxPairFromString("eur-usd")).toThrow(/BASE-QUOTE/);
+    expect(() => decodeFxPairFromString("XXX-USD")).toThrow(/ISO 4217/);
+    expect(() => decodeFxPairFromString("USD-USD")).toThrow(
       /base and quote currencies must differ/,
     );
   });
@@ -129,8 +152,8 @@ describe("FxPair and FxRateDataset", () => {
 
     expect(() =>
       decodeFxRateDataset({
-        _tag: "FxRate",
-        pair,
+        _tag: "fx_rate",
+        subject: pair,
         providerId: decodeProviderId("ecb"),
         observations: [
           { date: decodeDate("2026-01-02"), rate: 0.92 },
@@ -141,8 +164,8 @@ describe("FxPair and FxRateDataset", () => {
 
     expect(() =>
       decodeFxRateDataset({
-        _tag: "FxRate",
-        pair,
+        _tag: "fx_rate",
+        subject: pair,
         providerId: decodeProviderId("ecb"),
         observations: [{ date: decodeDate("2026-01-02"), rate: 0 }],
       }),
@@ -150,18 +173,22 @@ describe("FxPair and FxRateDataset", () => {
   });
 });
 
-describe("marketDatasetKey", () => {
-  it("produces canonical keys for DailyEod and FxRate targets", () => {
-    expect(marketDatasetKey(DailyEodTarget.make({ asset: aapl }))).toBe("daily-eod-prices/AAPL.US");
+describe("MARKET_DATASETS and marketDatasetKey", () => {
+  it("exposes discrete dataset IDs and produces canonical keys per dataset and subject", () => {
+    expect(Object.keys(MARKET_DATASETS)).toEqual(["eod_prices", "fx_rate"]);
+    expect(MarketDataset.discriminants).toEqual(Object.keys(MARKET_DATASETS));
+    expect(decodeDatasetId("eod_prices")).toBe("eod_prices");
+    expect(decodeDatasetId("fx_rate")).toBe("fx_rate");
+    expect(() => decodeDatasetId("unknown")).toThrow();
+
+    expect(marketDatasetKey("eod_prices", aapl)).toBe("daily-eod-prices/AAPL.US");
     expect(
-      marketDatasetKey(
-        FxRateTarget.make({ pair: decodeFxPair({ baseCurrency: usd, quoteCurrency: eur }) }),
-      ),
+      marketDatasetKey("fx_rate", decodeFxPair({ baseCurrency: usd, quoteCurrency: eur })),
     ).toBe("daily-fx-rates/USD-EUR");
   });
 });
 
-describe("portfolio target extractors", () => {
+describe("portfolio subject extractors", () => {
   const eurPortfolio = Portfolio.make({
     id: decodePortfolioId("p-eur"),
     name: "EUR Portfolio",
@@ -205,25 +232,25 @@ describe("portfolio target extractors", () => {
     createdAt: decodeDate("2026-01-01"),
   });
 
-  it("extracts deduplicated DailyEod targets for securities only (ignoring cash)", () => {
-    const targets = portfolioTargetsForDataset(eurPortfolio, "DailyEod");
-    expect(targets.map((t) => t.asset.id)).toEqual(["AAPL.US", "VWCE.XETRA"]);
+  it("extracts deduplicated eod_prices subjects for securities only (ignoring cash)", () => {
+    const subjects = portfolioSubjectsForDataset(eurPortfolio, "eod_prices");
+    expect(subjects.map((asset) => asset.id)).toEqual(["AAPL.US", "VWCE.XETRA"]);
   });
 
-  it("extracts deduplicated FxRate targets only when holding quote currency differs from base currency", () => {
-    const targets = portfolioTargetsForDataset(eurPortfolio, "FxRate");
-    expect(targets.map((t) => `${t.pair.baseCurrency.iso}-${t.pair.quoteCurrency.iso}`)).toEqual([
+  it("extracts deduplicated fx_rate subjects only when holding quote currency differs from base currency", () => {
+    const subjects = portfolioSubjectsForDataset(eurPortfolio, "fx_rate");
+    expect(subjects.map((pair) => `${pair.baseCurrency.iso}-${pair.quoteCurrency.iso}`)).toEqual([
       "USD-EUR",
       "GBP-EUR",
     ]);
   });
 
-  it("deduplicates targets across multiple portfolios", () => {
-    const eodTargets = portfoliosTargetsForDataset([eurPortfolio, usdPortfolio], "DailyEod");
-    expect(eodTargets.map((t) => t.asset.id)).toEqual(["AAPL.US", "VWCE.XETRA"]);
+  it("deduplicates subjects across multiple portfolios", () => {
+    const eodSubjects = portfoliosSubjectsForDataset([eurPortfolio, usdPortfolio], "eod_prices");
+    expect(eodSubjects.map((asset) => asset.id)).toEqual(["AAPL.US", "VWCE.XETRA"]);
 
-    const fxTargets = portfoliosTargetsForDataset([eurPortfolio, usdPortfolio], "FxRate");
-    expect(fxTargets.map((t) => `${t.pair.baseCurrency.iso}-${t.pair.quoteCurrency.iso}`)).toEqual([
+    const fxSubjects = portfoliosSubjectsForDataset([eurPortfolio, usdPortfolio], "fx_rate");
+    expect(fxSubjects.map((pair) => `${pair.baseCurrency.iso}-${pair.quoteCurrency.iso}`)).toEqual([
       "USD-EUR",
       "GBP-EUR",
       "EUR-USD",
