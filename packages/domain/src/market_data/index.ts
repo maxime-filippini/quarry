@@ -46,6 +46,19 @@ export const marketDatasetKey = <K extends MarketDatasetId>(
 export const MarketSubject = Schema.Union([SecurityAsset, FxPair]);
 export type MarketSubject = typeof MarketSubject.Type;
 
+// A request for a dataset
+export const MarketDatasetRequest = Schema.Union([
+  Schema.Struct({
+    datasetId: Schema.Literal(MARKET_DATASETS.eod_prices.id),
+    params: MARKET_DATASETS.eod_prices.params,
+  }),
+  Schema.Struct({
+    datasetId: Schema.Literal(MARKET_DATASETS.fx_rate.id),
+    params: MARKET_DATASETS.fx_rate.params,
+  }),
+]).pipe(Schema.toTaggedUnion("datasetId"));
+export type MarketDatasetRequest = typeof MarketDatasetRequest.Type;
+
 // Compile-time guard ensuring MarketDataset stays in sync with MARKET_DATASETS
 type AssertTrue<T extends true> = T;
 type AssertSameKeys<A, B> = [Exclude<A, B>] extends [never]
