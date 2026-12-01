@@ -1,8 +1,8 @@
+import type { IsoDate, MarketDatasetRequest } from "@quarry/domain";
 import { Effect, Match } from "effect";
-import { EodhdSymbol } from "./schemas.ts";
-import { IsoDate, MarketDatasetRequest } from "@quarry/domain";
-import { EodhdClient } from "./client.ts";
-import { EodhdError } from "./errors.ts";
+import { EodhdClient } from "#/providers/eodhd/client.ts";
+import type { EodhdError } from "#/providers/eodhd/errors.ts";
+import type { EodhdSymbol } from "#/providers/eodhd/schemas.ts";
 import {
   FetchAuthError,
   FetchDecodeError,
@@ -13,24 +13,22 @@ import {
 } from "#/providers/errors.ts";
 import type { FetchPayload } from "#/providers/types.ts";
 
-export const mapEodhdError = (error: EodhdError): FetchError => {
-  switch (error._tag) {
-    case "EodhdAuthError":
-      return new FetchAuthError({ provider: "eodhd", cause: error });
-    case "EodhdQuotaExceededError":
-      return new FetchQuotaExceededError({ provider: "eodhd", cause: error });
-    case "EodhdTickerNotFoundError":
-      return new FetchNotFoundError({ provider: "eodhd", symbol: error.symbol });
-    case "EodhdDecodeError":
-      return new FetchDecodeError({ provider: "eodhd", cause: error });
-    case "EodhdTransportError":
-      return new FetchTransportError({
-        provider: "eodhd",
-        ...(error.status !== undefined ? { status: error.status } : {}),
-        cause: error,
-      });
-  }
-};
+export const mapEodhdError = (error: EodhdError): FetchError =>
+  Match.value(error).pipe(
+    Match.tagsExhaustive({
+      EodhdAuthError: (e) => new FetchAuthError({ provider: "eodhd", cause: e }),
+      EodhdQuotaExceededError: (e) => new FetchQuotaExceededError({ provider: "eodhd", cause: e }),
+      EodhdTickerNotFoundError: (e) =>
+        new FetchNotFoundError({ provider: "eodhd", symbol: e.symbol }),
+      EodhdDecodeError: (e) => new FetchDecodeError({ provider: "eodhd", cause: e }),
+      EodhdTransportError: (e) =>
+        new FetchTransportError({
+          provider: "eodhd",
+          ...(e.status !== undefined ? { status: e.status } : {}),
+          cause: e,
+        }),
+    }),
+  );
 
 const fetchEodBars = (
   symbol: EodhdSymbol,
@@ -46,18 +44,16 @@ const fetchEodBars = (
     };
   });
 
-type FetchParams = {
-  symbol: EodhdSymbol;
-  request: MarketDatasetRequest;
+export type EodhdFetchParams = {
+  readonly symbol: EodhdSymbol;
+  readonly request: MarketDatasetRequest;
 };
 
 // The adapter is responsible for fetching the data for each dataset
-export const fetchFromEodhd = (params_: FetchParams) => {
-  return Match.value(params_.request).pipe(
+export const fetchFromEodhd = ({ symbol, request }: EodhdFetchParams) =>
+  Match.value(request).pipe(
     Match.discriminatorsExhaustive("datasetId")({
-      eod_prices: ({ params }) =>
-        fetchEodBars(params_.symbol, { from: params.from, to: params.to }),
-      fx_rate: ({ params }) => fetchEodBars(params_.symbol, { from: params.from, to: params.to }),
+      eod_prices: ({ params }) => fetchEodBars(symbol, params),
+      fx_rate: ({ params }) => fetchEodBars(symbol, params),
     }),
   );
-};

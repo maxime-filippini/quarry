@@ -1,8 +1,8 @@
 import {
-  AssetId,
+  type AssetId,
   eodPricesDatasetDefinition,
   fxRateDatasetDefinition,
-  MarketDatasetRequest,
+  type MarketDatasetRequest,
   validateDatasetForAsset,
 } from "@quarry/domain";
 import { Effect, Match } from "effect";

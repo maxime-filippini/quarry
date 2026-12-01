@@ -1,25 +1,28 @@
 import { NodeRuntime, NodeServices } from "@effect/platform-node";
 import {
+  type Asset,
   AssetId,
   currencyFromCode,
   FxPairFromString,
+  fxRateDatasetDefinition,
   IsoDate,
-  type MarketDatasetSubject,
   SecurityAsset,
 } from "@quarry/domain";
 import { Console, Effect, Layer, Path, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 import { RateLimiter } from "effect/persistence";
-import { EodPricesIngester, FxRateIngester, type IngestSummary } from "#/ingestion.ts";
+import { makeInMemoryAssetRepositoryLayer } from "#/assets.ts";
+import { downloadDataset } from "#/download.ts";
 import { EodhdClient } from "#/providers/eodhd/client.ts";
-import {
-  eodhdEodPricesIngesterLayer,
-  eodhdFxRateIngesterLayer,
-} from "#/providers/eodhd/ingestion.ts";
+import { EodhdSymbol, fxPairToEodhdSymbol } from "#/providers/eodhd/schemas.ts";
+import { Fetcher } from "#/providers/fetcher.ts";
+import { makeInMemoryRouter } from "#/routing.ts";
 import { makeFsObjectStoreLayer } from "#/storage.ts";
+import { makeInMemoryProviderSymbolRepository, type SymbolMappingEntry } from "#/symbols.ts";
+import { DatasetWriter } from "#/writer.ts";
 
-const makeSecurityFromSymbol = (symbol: string): SecurityAsset =>
+const makeSecurityFromSymbol = (symbol: EodhdSymbol): SecurityAsset =>
   SecurityAsset.make({
     id: Schema.decodeUnknownSync(AssetId)(symbol),
     name: symbol,
@@ -51,34 +54,43 @@ const sharedFlags = {
   ),
 };
 
-const makeEodhdDepsLayer = (out: string) => {
+const makeCoreLayer = (out: string) => {
   const rateLimiterLayer = RateLimiter.layer.pipe(Layer.provide(RateLimiter.layerStoreMemory));
   const clientLayer = EodhdClient.layer.pipe(
     Layer.provide(Layer.mergeAll(FetchHttpClient.layer, rateLimiterLayer)),
   );
-  return Layer.mergeAll(clientLayer, makeFsObjectStoreLayer(out));
+  const fetcherLayer = Fetcher.layer.pipe(Layer.provide(clientLayer));
+  const writerLayer = DatasetWriter.layer.pipe(Layer.provide(makeFsObjectStoreLayer(out)));
+
+  return Layer.mergeAll(fetcherLayer, writerLayer);
 };
 
-const printSummary = <Subject extends MarketDatasetSubject>(
-  summary: IngestSummary<Subject>,
-  formatSubject: (subject: Subject) => string,
-  out: string,
-) =>
+type CliResult =
+  | {
+      readonly _tag: "Succeeded";
+      readonly label: string;
+      readonly key: string;
+      readonly rowCount: number;
+    }
+  | { readonly _tag: "Failed"; readonly label: string; readonly reason: string };
+
+const printSummary = (results: ReadonlyArray<CliResult>, out: string) =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
     const resolvedOut = path.resolve(out);
-    yield* Console.log(
-      `Done: ${summary.succeeded.length} succeeded, ${summary.failed.length} failed`,
-    );
+    const succeeded = results.filter((r) => r._tag === "Succeeded");
+    const failed = results.filter((r) => r._tag === "Failed");
 
-    for (const item of summary.succeeded) {
+    yield* Console.log(`Done: ${succeeded.length} succeeded, ${failed.length} failed`);
+
+    for (const item of succeeded) {
       yield* Console.log(
-        `  [OK] ${formatSubject(item.subject)} (${item.rowCount} bars) -> ${path.join(resolvedOut, item.key)}`,
+        `  [OK] ${item.label} (${item.rowCount} bars) -> ${path.join(resolvedOut, item.key)}`,
       );
     }
 
-    for (const item of summary.failed) {
-      yield* Console.log(`  [FAIL] ${formatSubject(item.subject)}: ${item.error._tag}`);
+    for (const item of failed) {
+      yield* Console.log(`  [FAIL] ${item.label}: ${item.reason}`);
     }
   });
 
@@ -87,21 +99,47 @@ const eodCommand = Command.make(
   {
     symbols: Argument.String("symbols").pipe(
       Argument.withDescription("One or more EODHD symbols (e.g. AAPL.US TSLA.US)"),
-      Argument.withSchema(Schema.NonEmptyString),
+      Argument.withSchema(EodhdSymbol),
       Argument.atLeast(1),
     ),
     ...sharedFlags,
   },
   Effect.fn(function* ({ symbols, from, to, out, concurrency }) {
-    const subjects = symbols.map(makeSecurityFromSymbol);
-    const layer = eodhdEodPricesIngesterLayer.pipe(Layer.provide(makeEodhdDepsLayer(out)));
+    const assets = symbols.map(makeSecurityFromSymbol);
+    const assetMap = new Map<AssetId, Asset>(assets.map((asset) => [asset.id, asset]));
+    const symbolEntries: ReadonlyArray<SymbolMappingEntry> = symbols.map((symbol, index) => ({
+      assetId: assets[index]!.id,
+      target: { provider: "eodhd", symbol },
+    }));
 
-    const summary = yield* Effect.gen(function* () {
-      const ingester = yield* EodPricesIngester;
-      return yield* ingester.ingest({ subjects, from, to, concurrency });
-    }).pipe(Effect.provide(layer));
+    const layer = Layer.mergeAll(
+      makeCoreLayer(out),
+      makeInMemoryAssetRepositoryLayer(assetMap),
+      makeInMemoryRouter({ defaultProviders: { eod_prices: "eodhd" } }),
+      makeInMemoryProviderSymbolRepository(symbolEntries),
+    );
 
-    yield* printSummary(summary, (asset) => asset.id, out);
+    const results = yield* Effect.forEach(
+      assets,
+      (asset) =>
+        downloadDataset({
+          assetId: asset.id,
+          request: { datasetId: "eod_prices", params: { from, to } },
+        }).pipe(
+          Effect.map((output): CliResult => ({
+            _tag: "Succeeded",
+            label: asset.id,
+            key: output.key,
+            rowCount: output.rowCount,
+          })),
+          Effect.catch((error): Effect.Effect<CliResult> =>
+            Effect.succeed({ _tag: "Failed", label: asset.id, reason: error._tag }),
+          ),
+        ),
+      { concurrency },
+    ).pipe(Effect.provide(layer));
+
+    yield* printSummary(results, out);
   }),
 ).pipe(
   Command.withDescription("Fetch historical EOD prices from EODHD and write them to local disk"),
@@ -124,14 +162,40 @@ const fxCommand = Command.make(
     ...sharedFlags,
   },
   Effect.fn(function* ({ pairs, from, to, out, concurrency }) {
-    const layer = eodhdFxRateIngesterLayer.pipe(Layer.provide(makeEodhdDepsLayer(out)));
+    const layer = makeCoreLayer(out);
 
-    const summary = yield* Effect.gen(function* () {
-      const ingester = yield* FxRateIngester;
-      return yield* ingester.ingest({ subjects: pairs, from, to, concurrency });
-    }).pipe(Effect.provide(layer));
+    const results = yield* Effect.forEach(
+      pairs,
+      (pair) => {
+        const label = Schema.encodeSync(FxPairFromString)(pair);
+        return Effect.gen(function* () {
+          const fetcher = yield* Fetcher;
+          const writer = yield* DatasetWriter;
+          const payload = yield* fetcher.fetch({
+            target: { provider: "eodhd", symbol: fxPairToEodhdSymbol(pair) },
+            request: { datasetId: "fx_rate", params: { from, to } },
+          });
+          const output = yield* writer.write({
+            key: fxRateDatasetDefinition.key(pair),
+            providerId: "eodhd",
+            payload,
+          });
+          return {
+            _tag: "Succeeded" as const,
+            label,
+            key: output.key,
+            rowCount: output.rowCount,
+          };
+        }).pipe(
+          Effect.catch((error): Effect.Effect<CliResult> =>
+            Effect.succeed({ _tag: "Failed", label, reason: error._tag }),
+          ),
+        );
+      },
+      { concurrency },
+    ).pipe(Effect.provide(layer));
 
-    yield* printSummary(summary, Schema.encodeSync(FxPairFromString), out);
+    yield* printSummary(results, out);
   }),
 ).pipe(
   Command.withDescription("Fetch historical EOD FX rates from EODHD and write them to local disk"),
@@ -144,7 +208,7 @@ const fxCommand = Command.make(
 );
 
 const rootCommand = Command.make("eodhd").pipe(
-  Command.withDescription("CLI for running EODHD ingestion locally"),
+  Command.withDescription("CLI for running EODHD downloads locally"),
   Command.withSubcommands([eodCommand, fxCommand]),
 );
 

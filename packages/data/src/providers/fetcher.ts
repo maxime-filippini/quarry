@@ -1,17 +1,17 @@
+import type { MarketDatasetRequest } from "@quarry/domain";
 import { Context, Effect, Layer, Match } from "effect";
-import { type ProviderTarget } from "../symbols.ts";
-import { type MarketDatasetRequest } from "@quarry/domain";
-import { type FetchPayload } from "./types.ts";
-import { type FetchError } from "./errors.ts";
-import { EodhdClient } from "./eodhd/client.ts";
-import { fetchFromEodhd } from "./eodhd/adapter.ts";
+import { fetchFromEodhd } from "#/providers/eodhd/adapter.ts";
+import { EodhdClient } from "#/providers/eodhd/client.ts";
+import type { FetchError } from "#/providers/errors.ts";
+import type { FetchPayload } from "#/providers/types.ts";
+import type { ProviderTarget } from "#/symbols.ts";
 
-type FetchParams = {
+export type FetchParams = {
   readonly target: ProviderTarget;
   readonly request: MarketDatasetRequest;
 };
 
-type FetcherImpl = {
+export type FetcherImpl = {
   readonly fetch: (params: FetchParams) => Effect.Effect<FetchPayload, FetchError>;
 };
 
