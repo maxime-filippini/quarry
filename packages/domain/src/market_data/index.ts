@@ -68,3 +68,6 @@ type AssertSameKeys<A, B> = [Exclude<A, B>] extends [never]
   : never;
 
 type _MarketDatasetSyncCheck = AssertTrue<AssertSameKeys<MarketDatasetId, MarketDataset["_tag"]>>;
+type _MarketDatasetRequestSyncCheck = AssertTrue<
+  AssertSameKeys<MarketDatasetId, MarketDatasetRequest["datasetId"]>
+>;

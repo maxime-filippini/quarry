@@ -1,16 +1,23 @@
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 import { AssetId, CashAsset, SecurityAsset } from "#/asset.ts";
 import { currencyFromCode } from "#/currency.ts";
 import { DataProviderId } from "#/data_provider.ts";
 import { IsoDate } from "#/date.ts";
-import { EodPricesDataset } from "#/market_data/datasets/eod_prices.ts";
-import { FxPair, FxPairFromString, FxRateDataset } from "#/market_data/datasets/fx_rate.ts";
+import { EodPricesDataset, eodPricesDatasetDefinition } from "#/market_data/datasets/eod_prices.ts";
+import {
+  FxPair,
+  FxPairFromString,
+  FxRateDataset,
+  fxRateDatasetDefinition,
+} from "#/market_data/datasets/fx_rate.ts";
 import {
   MARKET_DATASETS,
   MarketDataset,
   MarketDatasetId,
   marketDatasetKey,
+  MarketDatasetRequest,
+  validateDatasetForAsset,
 } from "#/market_data/index.ts";
 import {
   portfoliosSubjectsForDataset,
@@ -255,5 +262,41 @@ describe("portfolio subject extractors", () => {
       "GBP-EUR",
       "EUR-USD",
     ]);
+  });
+});
+
+describe("validateDatasetForAsset and MarketDatasetRequest", () => {
+  it("succeeds and narrows valid security assets for eod_prices", () => {
+    const subject = Effect.runSync(validateDatasetForAsset(aapl, eodPricesDatasetDefinition));
+    expect(subject).toEqual(aapl);
+  });
+
+  it("fails with InvalidDatasetForAssetError for incompatible assets", () => {
+    const cashError = Effect.runSync(
+      Effect.flip(validateDatasetForAsset(gbpCash, eodPricesDatasetDefinition)),
+    );
+    expect(cashError._tag).toBe("InvalidDatasetForAssetError");
+    expect(cashError.assetId).toBe(gbpCash.id);
+    expect(cashError.assetKind).toBe("cash");
+    expect(cashError.datasetId).toBe("eod_prices");
+
+    const fxError = Effect.runSync(
+      Effect.flip(validateDatasetForAsset(aapl, fxRateDatasetDefinition)),
+    );
+    expect(fxError._tag).toBe("InvalidDatasetForAssetError");
+    expect(fxError.datasetId).toBe("fx_rate");
+  });
+
+  it("decodes valid MarketDatasetRequest payloads", () => {
+    const decodeRequest = Schema.decodeUnknownSync(MarketDatasetRequest);
+    const req = decodeRequest({
+      datasetId: "eod_prices",
+      params: { from: "2026-01-02", to: "2026-01-05" },
+    });
+    expect(req.datasetId).toBe("eod_prices");
+    expect(req.params).toEqual({ from: "2026-01-02", to: "2026-01-05" });
+    expect(() =>
+      decodeRequest({ datasetId: "eod_prices", params: { from: "not-a-date", to: "2026-01-05" } }),
+    ).toThrow();
   });
 });
