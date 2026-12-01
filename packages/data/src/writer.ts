@@ -9,7 +9,7 @@ export class WriteError extends Data.TaggedError("WriteError")<{
 
 export type WriterInput = {
   readonly key: string;
-  readonly provider: ProviderId;
+  readonly providerId: ProviderId;
   readonly payload: FetchPayload;
 };
 
@@ -28,7 +28,7 @@ export class DatasetWriter extends Context.Service<DatasetWriter, DatasetWriterI
       const store = yield* ObjectStore;
 
       const write: DatasetWriterImpl["write"] = (input: WriterInput) => {
-        const key = `raw/${input.provider}/${input.key}.json`;
+        const key = `raw/${input.providerId}/${input.key}.json`;
 
         return Effect.gen(function* () {
           // Do the actual writing using the object store
