@@ -13,12 +13,12 @@ export type EodPricesSubject = typeof EodPricesSubject.Type;
 
 export const EodPrice = Schema.Struct({
   date: IsoDate,
-  open: Schema.optional(PositiveFinite),
-  high: Schema.optional(PositiveFinite),
-  low: Schema.optional(PositiveFinite),
+  open: Schema.NullOr(PositiveFinite),
+  high: Schema.NullOr(PositiveFinite),
+  low: Schema.NullOr(PositiveFinite),
   close: PositiveFinite,
-  adjustedClose: Schema.optional(PositiveFinite),
-  volume: Schema.optional(NonNegativeFinite),
+  adjustedClose: Schema.NullOr(PositiveFinite),
+  volume: Schema.NullOr(NonNegativeFinite),
 });
 export type EodPrice = typeof EodPrice.Type;
 

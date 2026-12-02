@@ -77,13 +77,21 @@ const eurCash = CashAsset.make({
 });
 
 describe("EodPricesDataset", () => {
-  it("accepts valid observations including zero volume and omitted optional fields", () => {
+  it("accepts valid observations including zero volume and nullable fields", () => {
     const dataset = decodeEodPricesDataset({
       _tag: "eod_prices",
       subject: aapl,
       providerId: decodeProviderId("eodhd"),
       observations: [
-        { date: decodeDate("2026-01-02"), close: 241.8, volume: 0 },
+        {
+          date: decodeDate("2026-01-02"),
+          open: null,
+          high: null,
+          low: null,
+          close: 241.8,
+          adjustedClose: null,
+          volume: 0,
+        },
         {
           date: decodeDate("2026-01-05"),
           open: 242,
@@ -100,15 +108,22 @@ describe("EodPricesDataset", () => {
   });
 
   it("rejects duplicate dates, non-positive close, and negative volume", () => {
+    const nullBar = (date: string, close: number, volume: number | null = null) => ({
+      date: decodeDate(date),
+      open: null,
+      high: null,
+      low: null,
+      close,
+      adjustedClose: null,
+      volume,
+    });
+
     expect(() =>
       decodeEodPricesDataset({
         _tag: "eod_prices",
         subject: aapl,
         providerId: decodeProviderId("eodhd"),
-        observations: [
-          { date: decodeDate("2026-01-02"), close: 240 },
-          { date: decodeDate("2026-01-02"), close: 241 },
-        ],
+        observations: [nullBar("2026-01-02", 240), nullBar("2026-01-02", 241)],
       }),
     ).toThrow(/Duplicate date in EOD price series/);
 
@@ -117,7 +132,7 @@ describe("EodPricesDataset", () => {
         _tag: "eod_prices",
         subject: aapl,
         providerId: decodeProviderId("eodhd"),
-        observations: [{ date: decodeDate("2026-01-02"), close: 0 }],
+        observations: [nullBar("2026-01-02", 0)],
       }),
     ).toThrow();
 
@@ -126,7 +141,7 @@ describe("EodPricesDataset", () => {
         _tag: "eod_prices",
         subject: aapl,
         providerId: decodeProviderId("eodhd"),
-        observations: [{ date: decodeDate("2026-01-02"), close: 240, volume: -1 }],
+        observations: [nullBar("2026-01-02", 240, -1)],
       }),
     ).toThrow();
   });
