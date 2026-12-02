@@ -3,6 +3,9 @@ import { type ProviderId } from "#/symbols.ts";
 import { type FetchPayload } from "#/providers/types.ts";
 import { ObjectStore } from "#/storage.ts";
 
+export const rawDatasetKey = (providerId: ProviderId, key: string): string =>
+  `raw/${providerId}/${key}.json`;
+
 export class WriteError extends Data.TaggedError("WriteError")<{
   readonly cause: unknown;
 }> {}
@@ -28,7 +31,7 @@ export class DatasetWriter extends Context.Service<DatasetWriter, DatasetWriterI
       const store = yield* ObjectStore;
 
       const write: DatasetWriterImpl["write"] = (input: WriterInput) => {
-        const key = `raw/${input.providerId}/${input.key}.json`;
+        const key = rawDatasetKey(input.providerId, input.key);
 
         return Effect.gen(function* () {
           // Do the actual writing using the object store
