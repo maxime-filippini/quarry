@@ -7,7 +7,7 @@ import {
   type MarketDatasetRequest,
   SecurityAsset,
 } from "@quarry/domain";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Schema, Stream } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 import { makeInMemoryAssetRepositoryLayer } from "#/assets.ts";
 import { downloadDataset } from "#/download.ts";
@@ -16,7 +16,7 @@ import { EodhdAuthError, EodhdTickerNotFoundError } from "#/providers/eodhd/erro
 import { type EodhdEodPriceBar, EodhdSymbol } from "#/providers/eodhd/schemas.ts";
 import { Fetcher } from "#/providers/fetcher.ts";
 import { type InMemoryRouterConfig, makeInMemoryRouter } from "#/routing.ts";
-import { ObjectStore, StorageError } from "#/storage.ts";
+import { ObjectNotFoundError, ObjectStore, StorageError } from "#/storage.ts";
 import { makeInMemoryProviderSymbolRepository, type SymbolMappingEntry } from "#/symbols.ts";
 import { DatasetWriter } from "#/writer.ts";
 
@@ -96,6 +96,24 @@ const makeTestHarness = (options?: {
     return Effect.succeed([sampleBar("2026-01-02", 241.8), sampleBar("2026-01-05", 244.3)]);
   };
 
+  const defaultGet: ObjectStore["Service"]["get"] = (key) => {
+    const entry = stored.get(key);
+    if (entry === undefined) {
+      return Effect.fail(new ObjectNotFoundError({ key }));
+    }
+    const bytes =
+      typeof entry.body === "string" ? new TextEncoder().encode(entry.body) : entry.body;
+    const text = typeof entry.body === "string" ? entry.body : new TextDecoder().decode(entry.body);
+    return Effect.succeed({
+      key,
+      ...(entry.contentType !== undefined ? { contentType: entry.contentType } : {}),
+      size: bytes.byteLength,
+      stream: Stream.make(bytes),
+      bytes: () => Effect.succeed(bytes),
+      text: () => Effect.succeed(text),
+    });
+  };
+
   const defaultPut: ObjectStore["Service"]["put"] = (key, body, putOptions) =>
     Effect.sync(() => {
       stored.set(key, {
@@ -119,7 +137,7 @@ const makeTestHarness = (options?: {
 
   const objectStoreLayer = Layer.succeed(
     ObjectStore,
-    ObjectStore.of({ put: options?.put ?? defaultPut }),
+    ObjectStore.of({ get: defaultGet, put: options?.put ?? defaultPut }),
   );
 
   const layer = Layer.mergeAll(

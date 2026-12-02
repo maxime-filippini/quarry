@@ -2,20 +2,33 @@
     Constructs related to the storage of data fetched/built using the package.
 */
 
-import { Context, Data, Effect, FileSystem, Layer, Path } from "effect";
-
-export class StorageError extends Data.TaggedError("StorageError")<{
-  readonly key: string;
-  readonly operation: "put";
-  readonly cause: unknown;
-}> {}
+import { ByteSize, Context, Data, Effect, FileSystem, Layer, Path, Stream } from "effect";
 
 export type ObjectStoreImpl = {
+  readonly get: (key: string) => Effect.Effect<StoredObject, ObjectNotFoundError | StorageError>;
   readonly put: (
     key: string,
     body: string | Uint8Array,
     options?: { readonly contentType?: string },
   ) => Effect.Effect<void, StorageError>;
+};
+export class StorageError extends Data.TaggedError("StorageError")<{
+  readonly key: string;
+  readonly operation: keyof ObjectStoreImpl;
+  readonly cause: unknown;
+}> {}
+
+export class ObjectNotFoundError extends Data.TaggedError("ObjectNotFoundError")<{
+  readonly key: string;
+}> {}
+
+export type StoredObject = {
+  readonly key: string;
+  readonly contentType?: string;
+  readonly size?: number;
+  readonly stream: Stream.Stream<Uint8Array, StorageError>;
+  readonly bytes: () => Effect.Effect<Uint8Array, StorageError>;
+  readonly text: () => Effect.Effect<string, StorageError>;
 };
 
 export class ObjectStore extends Context.Service<ObjectStore, ObjectStoreImpl>()(
@@ -35,18 +48,54 @@ export const makeFsObjectStoreLayer = (rootDir: string) =>
       const path = yield* Path.Path;
       const resolvedRoot = path.resolve(rootDir);
 
-      const put: ObjectStoreImpl["put"] = Effect.fn("FsObjectStore.put")(function* (key, body) {
+      const resolveKey = (key: string, operation: "put" | "get") => {
         const filePath = path.resolve(resolvedRoot, key);
         const relative = path.relative(resolvedRoot, filePath);
 
-        // Check that we didn't provide a key that will escape the root directory
         if (relative.startsWith("..") || path.isAbsolute(relative)) {
-          return yield* new StorageError({
-            key,
-            operation: "put",
-            cause: new Error(`Key "${key}" escapes root directory "${resolvedRoot}"`),
-          });
+          return Effect.fail(
+            new StorageError({
+              key,
+              operation,
+              cause: new Error(`Key "${key}" escapes root directory "${resolvedRoot}"`),
+            }),
+          );
         }
+
+        return Effect.succeed(filePath);
+      };
+
+      const get: ObjectStoreImpl["get"] = Effect.fn("FsObjectStore.get")(function* (key) {
+        const filePath = yield* resolveKey(key, "get");
+
+        const info = yield* fs.stat(filePath).pipe(
+          Effect.catchReason(
+            "PlatformError",
+            "NotFound",
+            () => Effect.fail(new ObjectNotFoundError({ key })),
+            (_reason, error) =>
+              Effect.fail(new StorageError({ key, operation: "get", cause: error })),
+          ),
+        );
+
+        // Guard against someone passing a directory path as a key
+        if (info.type !== "File") {
+          return yield* new ObjectNotFoundError({ key });
+        }
+
+        const mapReadError = (cause: unknown) => new StorageError({ key, operation: "get", cause });
+
+        return {
+          key,
+          size: Number(ByteSize.toBigInt(info.size)),
+          stream: fs.stream(filePath).pipe(Stream.mapError(mapReadError)),
+          bytes: () => fs.readFile(filePath).pipe(Effect.mapError(mapReadError)),
+          text: () => fs.readFileString(filePath).pipe(Effect.mapError(mapReadError)),
+        };
+      });
+
+      const put: ObjectStoreImpl["put"] = Effect.fn("FsObjectStore.put")(function* (key, body) {
+        const filePath = yield* resolveKey(key, "put");
 
         const write = Effect.gen(function* () {
           yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
@@ -63,6 +112,6 @@ export const makeFsObjectStoreLayer = (rootDir: string) =>
         );
       });
 
-      return ObjectStore.of({ put });
+      return ObjectStore.of({ get, put });
     }),
   );
