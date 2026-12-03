@@ -1,12 +1,36 @@
-import type { AssetId } from "@quarry/domain";
-import { Context, Data, Effect, Layer } from "effect";
-import type { EodhdSymbol } from "#/providers/eodhd/schemas.ts";
+import { AssetId, type FxPair } from "@quarry/domain";
+import { Context, Data, Effect, Layer, Match, Option, Schema } from "effect";
+import { SqlClient, SqlSchema } from "effect/sql";
+import { EodhdSymbol, fxPairToEodhdSymbol } from "#/providers/eodhd/schemas.ts";
 
 // NOTE: Union needs to match all supported providers.
 // This target will be used by the fetcher next in the chain.
-export type ProviderTarget = { readonly provider: "eodhd"; readonly symbol: EodhdSymbol };
+export const ProviderId = Schema.Literals(["eodhd"]);
+export type ProviderId = typeof ProviderId.Type;
 
-export type ProviderId = ProviderTarget["provider"];
+export const ProviderTarget = Schema.Union([
+  Schema.Struct({
+    provider: Schema.Literal("eodhd"),
+    symbol: EodhdSymbol,
+  }),
+]);
+export type ProviderTarget = typeof ProviderTarget.Type;
+
+const ProviderSymbolRow = Schema.Union([
+  Schema.Struct({
+    provider_id: Schema.Literal("eodhd"),
+    symbol: EodhdSymbol,
+  }),
+]);
+
+export const resolveFxProviderTarget = (pair: FxPair, provider: ProviderId): ProviderTarget =>
+  Match.value(provider).pipe(
+    Match.when("eodhd", () => ({
+      provider: "eodhd" as const,
+      symbol: fxPairToEodhdSymbol(pair),
+    })),
+    Match.exhaustive,
+  );
 
 // Errors
 export class AssetNotFoundForProviderError extends Data.TaggedError(
@@ -33,6 +57,45 @@ export class ProviderSymbolRepository extends Context.Service<
   ProviderSymbolRepository,
   ProviderSymbolRepositoryImpl
 >()("@quarry/data/symbols/ProviderSymbolRepository") {}
+
+export const sqlProviderSymbolRepositoryLayer = Layer.effect(
+  ProviderSymbolRepository,
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+
+    const findSymbol = SqlSchema.findOneOption({
+      Request: Schema.Struct({
+        assetId: AssetId,
+        providerId: ProviderId,
+      }),
+      Result: ProviderSymbolRow,
+      execute: ({ assetId, providerId }) => sql`
+        SELECT provider_id, symbol
+        FROM provider_symbols
+        WHERE asset_id = ${assetId} AND provider_id = ${providerId}
+      `,
+    });
+
+    const getSymbol: ProviderSymbolRepositoryImpl["getSymbol"] = Effect.fn(
+      "SqlProviderSymbolRepository.getSymbol",
+    )(function* (assetId, providerId) {
+      const row = yield* findSymbol({ assetId, providerId }).pipe(
+        Effect.mapError((cause) => new ProviderSymbolRepositoryError({ cause })),
+      );
+
+      if (Option.isNone(row)) {
+        return yield* new AssetNotFoundForProviderError({ assetId, providerId });
+      }
+
+      return {
+        provider: row.value.provider_id,
+        symbol: row.value.symbol,
+      };
+    });
+
+    return ProviderSymbolRepository.of({ getSymbol });
+  }),
+);
 
 export type SymbolMappingEntry = {
   readonly assetId: AssetId;

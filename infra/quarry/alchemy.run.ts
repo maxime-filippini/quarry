@@ -2,6 +2,7 @@ import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { RawMarketDataBucket } from "./src/buckets.ts";
+import { QuarryDatabase } from "./src/database.ts";
 import Worker from "./src/worker.ts";
 
 export default Alchemy.Stack(
@@ -12,10 +13,13 @@ export default Alchemy.Stack(
   },
   Effect.gen(function* () {
     const rawMarketDataBucket = yield* RawMarketDataBucket;
+    const database = yield* QuarryDatabase;
     const worker = yield* Worker;
 
     return {
       rawMarketDataBucketName: rawMarketDataBucket.bucketName,
+      databaseName: database.databaseName,
+      databaseId: database.databaseId,
       url: worker.url,
     };
   }),

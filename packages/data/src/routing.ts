@@ -3,9 +3,19 @@
   provider.
 */
 
-import type { Asset, AssetId, MarketDatasetId } from "@quarry/domain";
-import { Context, Data, Effect, Layer } from "effect";
-import type { ProviderId } from "#/symbols.ts";
+import { type Asset, AssetId, type FxPair, MarketDatasetId } from "@quarry/domain";
+import { Context, Data, Effect, Layer, Option, Schema } from "effect";
+import { SqlClient, SqlSchema } from "effect/sql";
+import { ProviderId } from "#/symbols.ts";
+
+/** FX pairs are currently routed directly to EODHD rather than resolved per-asset in SQL. */
+export const FX_RATE_PROVIDER_ID: ProviderId = "eodhd";
+
+export const resolveFxProvider = (_pair: FxPair): ProviderId => FX_RATE_PROVIDER_ID;
+
+const RouteRow = Schema.Struct({
+  provider_id: ProviderId,
+});
 
 // Routing errors
 
@@ -30,6 +40,51 @@ export type DatasetRouterImpl = {
 export class DatasetRouter extends Context.Service<DatasetRouter, DatasetRouterImpl>()(
   "@quarry/data/router/DatasetRouter",
 ) {}
+
+export const sqlDatasetRouterLayer = Layer.effect(
+  DatasetRouter,
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+
+    const findRoute = SqlSchema.findOneOption({
+      Request: Schema.Struct({
+        assetId: AssetId,
+        datasetId: MarketDatasetId,
+      }),
+      Result: RouteRow,
+      execute: ({ assetId, datasetId }) => sql`
+        SELECT provider_id
+        FROM (
+          SELECT provider_id, 1 AS priority
+          FROM dataset_route_overrides
+          WHERE asset_id = ${assetId} AND dataset_id = ${datasetId}
+          UNION ALL
+          SELECT provider_id, 2 AS priority
+          FROM dataset_default_routes
+          WHERE dataset_id = ${datasetId}
+        )
+        ORDER BY priority ASC
+        LIMIT 1
+      `,
+    });
+
+    const resolve: DatasetRouterImpl["resolve"] = Effect.fn("SqlDatasetRouter.resolve")(
+      function* (asset, datasetId) {
+        const row = yield* findRoute({ assetId: asset.id, datasetId }).pipe(
+          Effect.mapError((cause) => new RouterError({ operation: "resolve", cause })),
+        );
+
+        if (Option.isNone(row)) {
+          return yield* new ProviderRouteNotFoundError({ assetId: asset.id, datasetId });
+        }
+
+        return row.value.provider_id;
+      },
+    );
+
+    return DatasetRouter.of({ resolve });
+  }),
+);
 
 // Local router implementation
 export type InMemoryRouterOverride = {

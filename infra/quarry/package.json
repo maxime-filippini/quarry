@@ -13,6 +13,7 @@
     "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
     "@quarry/data": "catalog:",
+    "@quarry/domain": "catalog:",
     "alchemy": "catalog:",
     "effect": "catalog:"
   },

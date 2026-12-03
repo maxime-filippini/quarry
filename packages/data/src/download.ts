@@ -1,16 +1,18 @@
 import {
   type AssetId,
   eodPricesDatasetDefinition,
+  type FxPair,
   fxRateDatasetDefinition,
+  type MarketDatasetParams,
   type MarketDatasetRequest,
   validateDatasetForAsset,
 } from "@quarry/domain";
 import { Effect, Match } from "effect";
 import { AssetRepository } from "#/assets.ts";
-import { DatasetRouter } from "#/routing.ts";
+import { DatasetRouter, resolveFxProvider } from "#/routing.ts";
 import { DatasetWriter } from "#/writer.ts";
 import { Fetcher } from "#/providers/fetcher.ts";
-import { ProviderSymbolRepository } from "#/symbols.ts";
+import { ProviderSymbolRepository, resolveFxProviderTarget } from "#/symbols.ts";
 
 export type DownloadDatasetParams = {
   readonly assetId: AssetId;
@@ -51,6 +53,31 @@ export const downloadDataset = Effect.fn("downloadDataset")(function* (
   const payload = yield* fetcher.fetch({
     target: providerTarget,
     request: params.request,
+  });
+
+  return yield* writer.write({
+    key,
+    providerId,
+    payload,
+  });
+});
+
+export type DownloadFxRateParams = {
+  readonly pair: FxPair;
+  readonly params: MarketDatasetParams<"fx_rate">;
+};
+
+export const downloadFxRate = Effect.fn("downloadFxRate")(function* (input: DownloadFxRateParams) {
+  const writer = yield* DatasetWriter;
+  const fetcher = yield* Fetcher;
+
+  const providerId = resolveFxProvider(input.pair);
+  const target = resolveFxProviderTarget(input.pair, providerId);
+  const key = fxRateDatasetDefinition.key(input.pair);
+
+  const payload = yield* fetcher.fetch({
+    target,
+    request: { datasetId: "fx_rate", params: input.params },
   });
 
   return yield* writer.write({
