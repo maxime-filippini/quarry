@@ -7,7 +7,9 @@
   "author": "",
   "type": "module",
   "main": "index.js",
-  "scripts": {},
+  "scripts": {
+    "test": "vp test"
+  },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
     "@effect/platform-bun": "catalog:",
