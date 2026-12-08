@@ -5,28 +5,48 @@ import { makeR2ObjectStoreLayer } from "./adapters/r2-object-store.ts";
 import { RawMarketDataBucket } from "./buckets.ts";
 import { QuarryDatabase } from "./database.ts";
 import { makeWorkerHttpApp } from "./routes.ts";
+import { MyEmailPolicy } from "./access/my_email_policy.ts";
+import { AdminCliPolicy } from "./access/admin_cli.ts";
+import { HttpServerResponse } from "effect/http";
 
-export default Cloudflare.Worker(
-  "Worker",
-  {
+const props = Effect.gen(function* () {
+  const emailPolicy = yield* MyEmailPolicy;
+  const adminCliPolicy = yield* AdminCliPolicy;
+  return {
     main: import.meta.url,
-  },
-  Effect.gen(function* () {
-    const bucket = yield* Cloudflare.R2.ReadWriteBucket(RawMarketDataBucket);
-    const database = yield* Cloudflare.D1.QueryDatabase(QuarryDatabase);
+    access: {
+      policies: [emailPolicy, adminCliPolicy],
+    },
+  };
+});
 
-    const services = Layer.mergeAll(makeR2ObjectStoreLayer(bucket), makeD1CatalogLayer(database));
-    const app = yield* makeWorkerHttpApp;
+const handler = Effect.gen(function* () {
+  const bucket = yield* Cloudflare.R2.ReadWriteBucket(RawMarketDataBucket);
+  const database = yield* Cloudflare.D1.QueryDatabase(QuarryDatabase);
 
-    return {
-      fetch: app.pipe(Effect.provide(services)),
-    };
-  })
+  const services = Layer.mergeAll(makeR2ObjectStoreLayer(bucket), makeD1CatalogLayer(database));
+  const app = yield* makeWorkerHttpApp;
 
-    // Provide the Cloudflare bindings so R2 and D1 can be resolved
-    .pipe(
-      Effect.provide(
-        Layer.mergeAll(Cloudflare.R2.ReadWriteBucketBinding, Cloudflare.D1.QueryDatabaseBinding),
-      ),
-    ),
+  return {
+    fetch: Effect.gen(function* () {
+      const accessContext = yield* Cloudflare.Access.Context;
+
+      if (accessContext === undefined) {
+        yield* Effect.logWarning("Request attempted without proper Access context.");
+        return HttpServerResponse.text("Forbidden", { status: 403 });
+      }
+
+      return yield* app;
+    }).pipe(Effect.provide(services)),
+  };
+}).pipe(
+  Effect.provide(
+    Layer.mergeAll(Cloudflare.R2.ReadWriteBucketBinding, Cloudflare.D1.QueryDatabaseBinding),
+  ),
 );
+
+export default class QuarryWorker extends Cloudflare.Worker<QuarryWorker>()(
+  "Worker",
+  props,
+  handler,
+) {}

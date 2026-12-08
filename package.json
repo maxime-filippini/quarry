@@ -12,6 +12,8 @@
     "ready": "vp check && vp run -r test && vp run -r build",
     "dev": "vp run website#dev",
     "infra:state": "pnpm --dir infra/quarry exec alchemy state ls",
+    "infra:deploy:staging": "pnpm --dir infra/quarry run deploy:staging",
+    "infra:deploy:prod": "pnpm --dir infra/quarry run deploy:prod",
     "prepare": "vp config"
   },
   "devDependencies": {
