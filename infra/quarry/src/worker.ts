@@ -7,6 +7,7 @@ import { QuarryDatabase } from "./database.ts";
 import { makeWorkerHttpApp } from "./routes.ts";
 import { MyEmailPolicy } from "./access/my_email_policy.ts";
 import { AdminCliPolicy } from "./access/admin_cli.ts";
+import { HttpServerResponse } from "effect/http";
 
 const props = Effect.gen(function* () {
   const emailPolicy = yield* MyEmailPolicy;
@@ -27,7 +28,16 @@ const handler = Effect.gen(function* () {
   const app = yield* makeWorkerHttpApp;
 
   return {
-    fetch: app.pipe(Effect.provide(services)),
+    fetch: Effect.gen(function* () {
+      const accessContext = yield* Cloudflare.Access.Context;
+
+      if (accessContext === undefined) {
+        yield* Effect.logWarning("Request attempted without proper Access context.");
+        return HttpServerResponse.text("Forbidden", { status: 403 });
+      }
+
+      return yield* app;
+    }).pipe(Effect.provide(services)),
   };
 }).pipe(
   Effect.provide(
