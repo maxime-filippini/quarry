@@ -8,7 +8,9 @@
   "type": "module",
   "main": "index.js",
   "scripts": {
-    "test": "vp test"
+    "test": "vp test",
+    "deploy:staging": "alchemy deploy --stage staging --env-file .env.staging",
+    "deploy:prod": "alchemy deploy --stage prod --env-file .env.prod"
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
