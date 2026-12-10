@@ -49,11 +49,11 @@ export type ReadDatasetOutput<K extends MarketDatasetId = MarketDatasetId> = {
   readonly rejected: ReadonlyArray<RejectedObservation>;
 };
 
-export type DatasetReaderImpl = {
+export interface DatasetReaderImpl {
   readonly read: <K extends MarketDatasetId>(
     input: ReadDatasetInput<K>,
   ) => Effect.Effect<ReadDatasetOutput<K>, DatasetReaderError>;
-};
+}
 
 type NarrowedReadInput = {
   [K in MarketDatasetId]: ReadDatasetInput<K>;

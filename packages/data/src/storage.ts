@@ -4,14 +4,14 @@
 
 import { ByteSize, Context, Data, Effect, FileSystem, Layer, Path, Stream } from "effect";
 
-export type ObjectStoreImpl = {
+export interface ObjectStoreImpl {
   readonly get: (key: string) => Effect.Effect<StoredObject, ObjectNotFoundError | StorageError>;
   readonly put: (
     key: string,
     body: string | Uint8Array,
     options?: { readonly contentType?: string },
   ) => Effect.Effect<void, StorageError>;
-};
+}
 export class StorageError extends Data.TaggedError("StorageError")<{
   readonly key: string;
   readonly operation: keyof ObjectStoreImpl;

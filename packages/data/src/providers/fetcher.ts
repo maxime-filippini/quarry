@@ -11,9 +11,9 @@ export type FetchParams = {
   readonly request: MarketDatasetRequest;
 };
 
-export type FetcherImpl = {
+export interface FetcherImpl {
   readonly fetch: (params: FetchParams) => Effect.Effect<FetchPayload, FetchError>;
-};
+}
 
 export class Fetcher extends Context.Service<Fetcher, FetcherImpl>()(
   "@quarry/data/providers/fetcher/Fetcher",

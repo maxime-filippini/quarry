@@ -30,12 +30,12 @@ export class RouterError extends Data.TaggedError("RouterError")<{
 }> {}
 
 // Router interface
-export type DatasetRouterImpl = {
+export interface DatasetRouterImpl {
   readonly resolve: (
     asset: Asset,
     datasetId: MarketDatasetId,
   ) => Effect.Effect<ProviderId, ProviderRouteNotFoundError | RouterError>;
-};
+}
 
 export class DatasetRouter extends Context.Service<DatasetRouter, DatasetRouterImpl>()(
   "@quarry/data/router/DatasetRouter",

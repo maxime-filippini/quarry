@@ -55,19 +55,19 @@ export class AssetRepositoryError extends Data.TaggedError("AssetRepositoryError
   readonly cause: unknown;
 }> {}
 
-export type AssetLookupResult = {
+export interface AssetLookupResult {
   readonly found: ReadonlyMap<AssetId, Asset>;
   readonly missing: ReadonlyArray<AssetId>;
-};
+}
 
-export type AssetRepositoryImpl = {
+export interface AssetRepositoryImpl {
   readonly getById: (
     id: AssetId,
   ) => Effect.Effect<Asset, AssetNotFoundError | AssetRepositoryError>;
   readonly getByIds: (
     ids: ReadonlyArray<AssetId>,
   ) => Effect.Effect<AssetLookupResult, AssetRepositoryError>;
-};
+}
 
 export class AssetRepository extends Context.Service<AssetRepository, AssetRepositoryImpl>()(
   "@quarry/data/assets/AssetRepository",

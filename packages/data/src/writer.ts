@@ -18,9 +18,9 @@ export type WriterInput = {
 
 export type WriterOutput = { readonly key: string; readonly rowCount: number };
 
-export type DatasetWriterImpl = {
+export interface DatasetWriterImpl {
   readonly write: (input: WriterInput) => Effect.Effect<WriterOutput, WriteError>;
-};
+}
 
 export class DatasetWriter extends Context.Service<DatasetWriter, DatasetWriterImpl>()(
   "@quarry/data/writer/DatasetWriter",

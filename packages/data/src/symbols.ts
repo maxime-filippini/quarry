@@ -46,12 +46,12 @@ export class ProviderSymbolRepositoryError extends Data.TaggedError(
   readonly cause: unknown;
 }> {}
 
-export type ProviderSymbolRepositoryImpl = {
+export interface ProviderSymbolRepositoryImpl {
   readonly getSymbol: (
     assetId: AssetId,
     provider: ProviderId,
   ) => Effect.Effect<ProviderTarget, ProviderSymbolRepositoryError | AssetNotFoundForProviderError>;
-};
+}
 
 export class ProviderSymbolRepository extends Context.Service<
   ProviderSymbolRepository,
