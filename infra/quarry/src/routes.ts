@@ -109,7 +109,9 @@ export const makeWorkerHttpApp = Effect.gen(function* () {
       SchemaError: (error) =>
         Effect.succeed(HttpServerResponse.text(error.message, { status: 400 })),
       AssetNotFoundError: (error) =>
-        Effect.succeed(HttpServerResponse.text(`Asset not found: ${error.id}`, { status: 404 })),
+        Effect.succeed(
+          HttpServerResponse.text(`Asset not found: ${error.assetId}`, { status: 404 }),
+        ),
       ProviderRouteNotFoundError: (error) =>
         Effect.succeed(
           HttpServerResponse.text(`No provider route for ${error.assetId}/${error.datasetId}`, {

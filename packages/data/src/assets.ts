@@ -1,59 +1,46 @@
-import {
-  type Asset,
-  AssetId,
-  AssetStatus,
-  CashAsset,
-  CurrencyFromCode,
-  SecurityAsset,
-} from "@quarry/domain";
+import { type Asset, AssetId, CashAsset, CurrencyFromCode, SecurityAsset } from "@quarry/domain";
 import { Context, Data, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 
 const SQL_IN_CHUNK_SIZE = 50;
 
-const CashAssetRow = Schema.Struct({
-  id: AssetId,
-  name: Schema.NonEmptyString,
-  kind: Schema.Literal("cash"),
-  quote_currency: CurrencyFromCode,
-  status: Schema.Null,
-});
-
-const SecurityAssetRow = Schema.Struct({
-  id: AssetId,
-  name: Schema.NonEmptyString,
-  kind: Schema.Literals(["equity", "etf"]),
-  quote_currency: CurrencyFromCode,
-  status: AssetStatus,
-});
-
-const AssetRow = Schema.Union([CashAssetRow, SecurityAssetRow]);
-type AssetRow = typeof AssetRow.Type;
-
-const assetFromRow = (row: AssetRow): Asset =>
-  row.kind === "cash"
-    ? CashAsset.make({
-        id: row.id,
-        name: row.name,
-        quoteCurrency: row.quote_currency,
-        kind: "cash",
-      })
-    : SecurityAsset.make({
-        id: row.id,
-        name: row.name,
-        quoteCurrency: row.quote_currency,
-        kind: row.kind,
-        status: row.status,
-      });
-
 export class AssetNotFoundError extends Data.TaggedError("AssetNotFoundError")<{
-  readonly id: AssetId;
+  readonly assetId: AssetId;
 }> {}
 
 export class AssetRepositoryError extends Data.TaggedError("AssetRepositoryError")<{
-  readonly operation: "getById" | "getByIds";
+  readonly operation: "getById" | "getByIds" | "create";
   readonly cause: unknown;
 }> {}
+
+export class AssetAlreadyExistsError extends Data.TaggedError("AssetAlreadyExistsError")<{
+  readonly assetId: AssetId;
+}> {}
+
+/** Wraps any SQL or schema failure of `operation` into an `AssetRepositoryError`. */
+const mapRepositoryError = (operation: AssetRepositoryError["operation"]) =>
+  Effect.mapError((cause: unknown) => new AssetRepositoryError({ operation, cause }));
+
+// Stored representation ------------------------------------------------------
+//
+// Codecs between an `assets` row (Encoded) and the domain `Asset` (Type). The
+// row stores the currency as its ISO code under `quote_currency`. A cash row's
+// `status` is NULL: it is dropped on decode (excess keys are ignored) and left
+// out on encode, so the column defaults to NULL.
+
+const StoredCashAsset = CashAsset.pipe(
+  Schema.fieldsAssign({ quoteCurrency: CurrencyFromCode }),
+  Schema.encodeKeys({ quoteCurrency: "quote_currency" }),
+);
+
+const StoredSecurityAsset = SecurityAsset.pipe(
+  Schema.fieldsAssign({ quoteCurrency: CurrencyFromCode }),
+  Schema.encodeKeys({ quoteCurrency: "quote_currency" }),
+);
+
+const StoredAsset = Schema.Union([StoredCashAsset, StoredSecurityAsset]);
+
+// Service ----------------------------------------------------------------------
 
 export interface AssetLookupResult {
   readonly found: ReadonlyMap<AssetId, Asset>;
@@ -67,11 +54,16 @@ export interface AssetRepositoryImpl {
   readonly getByIds: (
     ids: ReadonlyArray<AssetId>,
   ) => Effect.Effect<AssetLookupResult, AssetRepositoryError>;
+  readonly create: (
+    asset: Asset,
+  ) => Effect.Effect<Asset, AssetAlreadyExistsError | AssetRepositoryError>;
 }
 
 export class AssetRepository extends Context.Service<AssetRepository, AssetRepositoryImpl>()(
   "@quarry/data/assets/AssetRepository",
 ) {}
+
+// SQL implementation -----------------------------------------------------------
 
 export const sqlAssetRepositoryLayer = Layer.effect(
   AssetRepository,
@@ -80,29 +72,47 @@ export const sqlAssetRepositoryLayer = Layer.effect(
 
     const findAssetById = SqlSchema.findOneOption({
       Request: AssetId,
-      Result: AssetRow,
+      Result: StoredAsset,
       execute: (id) =>
         sql`SELECT id, name, kind, quote_currency, status FROM assets WHERE id = ${id}`,
     });
 
     const findAssetsByIds = SqlSchema.findAll({
       Request: Schema.Array(AssetId),
-      Result: AssetRow,
+      Result: StoredAsset,
       execute: (ids) =>
         sql`SELECT id, name, kind, quote_currency, status FROM assets WHERE ${sql.in("id", ids)}`,
     });
 
-    const getById: AssetRepositoryImpl["getById"] = Effect.fn("SqlAssetRepository.getById")(
-      function* (id) {
-        const row = yield* findAssetById(id).pipe(
-          Effect.mapError((cause) => new AssetRepositoryError({ operation: "getById", cause })),
-        );
+    /** Returns `Option.none` when an asset with the same id already exists. */
+    const insertAsset = SqlSchema.findOneOption({
+      Request: StoredAsset,
+      Result: Schema.Struct({ id: AssetId }),
+      execute: (row) =>
+        sql`INSERT INTO assets ${sql.insert(row)} ON CONFLICT (id) DO NOTHING RETURNING id`,
+    });
 
-        if (Option.isNone(row)) {
-          return yield* new AssetNotFoundError({ id });
+    const create: AssetRepositoryImpl["create"] = Effect.fn("SqlAssetRepository.create")(
+      function* (asset) {
+        const inserted = yield* insertAsset(asset).pipe(mapRepositoryError("create"));
+
+        if (Option.isNone(inserted)) {
+          return yield* new AssetAlreadyExistsError({ assetId: asset.id });
         }
 
-        return assetFromRow(row.value);
+        return asset;
+      },
+    );
+
+    const getById: AssetRepositoryImpl["getById"] = Effect.fn("SqlAssetRepository.getById")(
+      function* (id) {
+        const found = yield* findAssetById(id).pipe(mapRepositoryError("getById"));
+
+        if (Option.isNone(found)) {
+          return yield* new AssetNotFoundError({ assetId: id });
+        }
+
+        return found.value;
       },
     );
 
@@ -117,12 +127,10 @@ export const sqlAssetRepositoryLayer = Layer.effect(
 
         for (let offset = 0; offset < uniqueIds.length; offset += SQL_IN_CHUNK_SIZE) {
           const chunk = uniqueIds.slice(offset, offset + SQL_IN_CHUNK_SIZE);
-          const rows = yield* findAssetsByIds(chunk).pipe(
-            Effect.mapError((cause) => new AssetRepositoryError({ operation: "getByIds", cause })),
-          );
+          const rows = yield* findAssetsByIds(chunk).pipe(mapRepositoryError("getByIds"));
 
           for (const row of rows) {
-            const asset = assetFromRow(row);
+            const asset: Asset = row;
             found.set(asset.id, asset);
           }
         }
@@ -132,34 +140,60 @@ export const sqlAssetRepositoryLayer = Layer.effect(
       },
     );
 
-    return AssetRepository.of({ getById, getByIds });
+    return AssetRepository.of({ getById, getByIds, create });
   }),
 );
 
-export const makeInMemoryAssetRepositoryLayer = (map: ReadonlyMap<AssetId, Asset>) => {
-  const getById: AssetRepositoryImpl["getById"] = (id) => {
-    const found = map.get(id);
-    return found !== undefined
-      ? Effect.succeed(found)
-      : Effect.fail(new AssetNotFoundError({ id }));
-  };
+// In-memory implementation -----------------------------------------------------
 
-  const getByIds: AssetRepositoryImpl["getByIds"] = (ids) =>
-    Effect.sync(() => {
-      const found = new Map<AssetId, Asset>();
-      const missing: Array<AssetId> = [];
+/**
+ * In-memory `AssetRepository` for tests and scripts. Each build of the layer
+ * starts from its own copy of `seed`, so writes never leak between provides
+ * and the caller's map is never modified.
+ */
+export const makeInMemoryAssetRepositoryLayer = (seed: ReadonlyMap<AssetId, Asset>) =>
+  Layer.sync(AssetRepository, () => {
+    const store = new Map(seed);
 
-      for (const id of new Set(ids)) {
-        const asset = map.get(id);
-        if (asset !== undefined) {
-          found.set(id, asset);
-        } else {
-          missing.push(id);
+    const create: AssetRepositoryImpl["create"] = Effect.fn("InMemoryAssetRepository.create")(
+      function* (asset) {
+        if (store.has(asset.id)) {
+          return yield* new AssetAlreadyExistsError({ assetId: asset.id });
         }
-      }
 
-      return { found, missing };
-    });
+        store.set(asset.id, asset);
+        return asset;
+      },
+    );
 
-  return Layer.succeed(AssetRepository, AssetRepository.of({ getById, getByIds }));
-};
+    const getById: AssetRepositoryImpl["getById"] = Effect.fn("InMemoryAssetRepository.getById")(
+      function* (id) {
+        const asset = store.get(id);
+
+        if (asset === undefined) {
+          return yield* new AssetNotFoundError({ assetId: id });
+        }
+
+        return asset;
+      },
+    );
+
+    const getByIds: AssetRepositoryImpl["getByIds"] = (ids) =>
+      Effect.sync(() => {
+        const found = new Map<AssetId, Asset>();
+        const missing: Array<AssetId> = [];
+
+        for (const id of new Set(ids)) {
+          const asset = store.get(id);
+          if (asset !== undefined) {
+            found.set(id, asset);
+          } else {
+            missing.push(id);
+          }
+        }
+
+        return { found, missing };
+      });
+
+    return AssetRepository.of({ create, getById, getByIds });
+  });

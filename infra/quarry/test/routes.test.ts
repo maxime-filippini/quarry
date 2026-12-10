@@ -221,6 +221,8 @@ describe("worker HTTP routes", () => {
           Effect.fail(new AssetRepositoryError({ operation: "getById", cause: "d1 down" })),
         getByIds: () =>
           Effect.fail(new AssetRepositoryError({ operation: "getByIds", cause: "d1 down" })),
+        create: () =>
+          Effect.fail(new AssetRepositoryError({ operation: "create", cause: "d1 down" })),
       }),
     );
     const failingStore = Layer.succeed(

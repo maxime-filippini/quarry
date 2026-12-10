@@ -185,7 +185,7 @@ describe("downloadDataset", () => {
 
     expect(error._tag).toBe("AssetNotFoundError");
     if (error._tag === "AssetNotFoundError") {
-      expect(error.id).toBe("UNKNOWN");
+      expect(error.assetId).toBe("UNKNOWN");
     }
     expect(requestedSymbols).toEqual([]);
     expect(stored.size).toBe(0);

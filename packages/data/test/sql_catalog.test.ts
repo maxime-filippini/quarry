@@ -164,7 +164,7 @@ describe("sqlAssetRepositoryLayer", () => {
 
     expect(error._tag).toBe("AssetNotFoundError");
     if (error._tag === "AssetNotFoundError") {
-      expect(error.id).toBe("UNKNOWN");
+      expect(error.assetId).toBe("UNKNOWN");
     }
   });
 
@@ -225,6 +225,83 @@ describe("sqlAssetRepositoryLayer", () => {
     if (error._tag === "AssetRepositoryError") {
       expect(error.operation).toBe("getById");
     }
+  });
+
+  describe("create", () => {
+    const nvda = SecurityAsset.make({
+      id: decodeAssetId("NVDA"),
+      name: "NVIDIA Corporation",
+      quoteCurrency: currencyFromCode("USD"),
+      kind: "equity",
+      status: "active",
+    });
+
+    const gbpCash = CashAsset.make({
+      id: decodeAssetId("CASH:GBP"),
+      name: "Pound Sterling Cash",
+      quoteCurrency: currencyFromCode("GBP"),
+      kind: "cash",
+    });
+
+    it("inserts security and cash assets that read back unchanged", async () => {
+      const { db, catalogLayer } = makeSqlCatalogLayer();
+
+      const result = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const repo = yield* AssetRepository;
+            const created = [yield* repo.create(nvda), yield* repo.create(gbpCash)];
+            const read = [yield* repo.getById(nvda.id), yield* repo.getById(gbpCash.id)];
+            // Read the stored rows while the layer (and so the database) is still open
+            const rows = yield* Effect.sync(() =>
+              db
+                .prepare(
+                  "SELECT id, quote_currency, status FROM assets WHERE id IN ('NVDA', 'CASH:GBP') ORDER BY id",
+                )
+                .all()
+                .map((row) => ({ ...row })),
+            );
+            return { created, read, rows };
+          }).pipe(Effect.provide(catalogLayer)),
+        ),
+      );
+
+      expect(result.created).toEqual([nvda, gbpCash]);
+      expect(result.read).toEqual([nvda, gbpCash]);
+      // The currency is stored as its ISO code, and cash has a NULL status
+      expect(result.rows).toEqual([
+        { id: "CASH:GBP", quote_currency: "GBP", status: null },
+        { id: "NVDA", quote_currency: "USD", status: "active" },
+      ]);
+    });
+
+    it("fails with AssetAlreadyExistsError and keeps the stored asset when the id is taken", async () => {
+      const { catalogLayer } = makeSqlCatalogLayer();
+      const renamedAapl = SecurityAsset.make({
+        id: decodeAssetId("AAPL"),
+        name: "Not Apple",
+        quoteCurrency: currencyFromCode("EUR"),
+        kind: "etf",
+        status: "inactive",
+      });
+
+      const result = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const repo = yield* AssetRepository;
+            const error = yield* Effect.flip(repo.create(renamedAapl));
+            const stored = yield* repo.getById(renamedAapl.id);
+            return { error, stored };
+          }).pipe(Effect.provide(catalogLayer)),
+        ),
+      );
+
+      expect(result.error._tag).toBe("AssetAlreadyExistsError");
+      if (result.error._tag === "AssetAlreadyExistsError") {
+        expect(result.error.assetId).toBe("AAPL");
+      }
+      expect(result.stored.name).toBe("Apple Inc.");
+    });
   });
 });
 
