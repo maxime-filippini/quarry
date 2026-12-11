@@ -1,38 +1,10 @@
-import { AssetId, type FxPair } from "@quarry/domain";
-import { Context, Data, Effect, Layer, Match, Option, Schema } from "effect";
+import { AssetId } from "@quarry/domain";
+import { Context, Data, Effect, Layer, Option, Schema, SchemaTransformation } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { EodhdSymbol, fxPairToEodhdSymbol } from "#/providers/eodhd/schemas.ts";
+import { ProviderId, ProviderTarget } from "#/providers/types.ts";
 
-// NOTE: Union needs to match all supported providers.
-// This target will be used by the fetcher next in the chain.
-export const ProviderId = Schema.Literals(["eodhd"]);
-export type ProviderId = typeof ProviderId.Type;
+// Errors ----------------------------------------------------------------------
 
-export const ProviderTarget = Schema.Union([
-  Schema.Struct({
-    provider: Schema.Literal("eodhd"),
-    symbol: EodhdSymbol,
-  }),
-]);
-export type ProviderTarget = typeof ProviderTarget.Type;
-
-const ProviderSymbolRow = Schema.Union([
-  Schema.Struct({
-    provider_id: Schema.Literal("eodhd"),
-    symbol: EodhdSymbol,
-  }),
-]);
-
-export const resolveFxProviderTarget = (pair: FxPair, provider: ProviderId): ProviderTarget =>
-  Match.value(provider).pipe(
-    Match.when("eodhd", () => ({
-      provider: "eodhd" as const,
-      symbol: fxPairToEodhdSymbol(pair),
-    })),
-    Match.exhaustive,
-  );
-
-// Errors
 export class AssetNotFoundForProviderError extends Data.TaggedError(
   "AssetNotFoundForProviderError",
 )<{
@@ -46,6 +18,8 @@ export class ProviderSymbolRepositoryError extends Data.TaggedError(
   readonly cause: unknown;
 }> {}
 
+// Service ---------------------------------------------------------------------
+
 export interface ProviderSymbolRepositoryImpl {
   readonly getSymbol: (
     assetId: AssetId,
@@ -58,6 +32,35 @@ export class ProviderSymbolRepository extends Context.Service<
   ProviderSymbolRepositoryImpl
 >()("@quarry/data/symbols/ProviderSymbolRepository") {}
 
+// Stored representation -------------------------------------------------------
+//
+// Codec between a `provider_symbols` row (Encoded) and `{ assetId, target }`
+// (Type). The row is flat while the domain value nests the provider and symbol
+// under `target`, so this needs an explicit transformation, not `encodeKeys`.
+
+const StoredProviderSymbol = Schema.Struct({
+  asset_id: Schema.String,
+  provider_id: ProviderId,
+  symbol: Schema.String,
+}).pipe(
+  Schema.decodeTo(
+    Schema.Struct({ assetId: AssetId, target: ProviderTarget }),
+    SchemaTransformation.transform({
+      decode: (row) => ({
+        assetId: row.asset_id,
+        target: { providerId: row.provider_id, symbol: row.symbol },
+      }),
+      encode: ({ assetId, target }) => ({
+        asset_id: assetId,
+        provider_id: target.providerId,
+        symbol: target.symbol,
+      }),
+    }),
+  ),
+);
+
+// SQL implementation ----------------------------------------------------------
+
 export const sqlProviderSymbolRepositoryLayer = Layer.effect(
   ProviderSymbolRepository,
   Effect.gen(function* () {
@@ -68,9 +71,9 @@ export const sqlProviderSymbolRepositoryLayer = Layer.effect(
         assetId: AssetId,
         providerId: ProviderId,
       }),
-      Result: ProviderSymbolRow,
+      Result: StoredProviderSymbol,
       execute: ({ assetId, providerId }) => sql`
-        SELECT provider_id, symbol
+        SELECT asset_id, provider_id, symbol
         FROM provider_symbols
         WHERE asset_id = ${assetId} AND provider_id = ${providerId}
       `,
@@ -87,40 +90,37 @@ export const sqlProviderSymbolRepositoryLayer = Layer.effect(
         return yield* new AssetNotFoundForProviderError({ assetId, providerId });
       }
 
-      return {
-        provider: row.value.provider_id,
-        symbol: row.value.symbol,
-      };
+      return row.value.target;
     });
 
     return ProviderSymbolRepository.of({ getSymbol });
   }),
 );
 
+// In-memory implementation ----------------------------------------------------
+
 export type SymbolMappingEntry = {
   readonly assetId: AssetId;
   readonly target: ProviderTarget;
 };
 
-export const makeInMemoryProviderSymbolRepository = (
-  entries: ReadonlyArray<SymbolMappingEntry>,
-) => {
-  // Go from structured entries to the string map we need for lookup. Avoids
-  // issues related to the specification, keeping type safety until we don't
-  // need it anymore.
-  const stringMap = new Map(
-    entries.map((e) => [`${e.target.provider}:${e.assetId}`, e.target] as const),
-  );
+export const makeInMemoryProviderSymbolRepositoryLayer = (
+  seed: ReadonlyArray<SymbolMappingEntry>,
+) =>
+  Layer.sync(ProviderSymbolRepository, () => {
+    const store = new Map(seed.map((e) => [`${e.target.providerId}:${e.assetId}`, e.target]));
 
-  const getSymbol: ProviderSymbolRepositoryImpl["getSymbol"] = (assetId, providerId) => {
-    const found = stringMap.get(`${providerId}:${assetId}`);
+    const getSymbol: ProviderSymbolRepositoryImpl["getSymbol"] = Effect.fn(
+      "InMemoryProviderSymbolRepository.getSymbol",
+    )(function* (assetId, providerId) {
+      const found = store.get(`${providerId}:${assetId}`);
 
-    if (found !== undefined) {
-      return Effect.succeed(found);
-    }
+      if (found !== undefined) {
+        return found;
+      }
 
-    return Effect.fail(new AssetNotFoundForProviderError({ assetId, providerId }));
-  };
+      return yield* new AssetNotFoundForProviderError({ assetId, providerId });
+    });
 
-  return Layer.succeed(ProviderSymbolRepository, ProviderSymbolRepository.of({ getSymbol }));
-};
+    return ProviderSymbolRepository.of({ getSymbol });
+  });

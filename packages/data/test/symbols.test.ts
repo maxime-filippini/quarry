@@ -2,7 +2,7 @@ import { AssetId } from "@quarry/domain";
 import { Effect, Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 import { EodhdSymbol } from "#/providers/eodhd/schemas.ts";
-import { makeInMemoryProviderSymbolRepository, ProviderSymbolRepository } from "#/symbols.ts";
+import { makeInMemoryProviderSymbolRepositoryLayer, ProviderSymbolRepository } from "#/symbols.ts";
 
 const decodeAssetId = Schema.decodeUnknownSync(AssetId);
 const decodeEodhdSymbol = Schema.decodeUnknownSync(EodhdSymbol);
@@ -11,8 +11,8 @@ const aaplId = decodeAssetId("AAPL");
 const msftId = decodeAssetId("MSFT");
 const aaplSymbol = decodeEodhdSymbol("AAPL.US");
 
-const repoLayer = makeInMemoryProviderSymbolRepository([
-  { assetId: aaplId, target: { provider: "eodhd", symbol: aaplSymbol } },
+const repoLayer = makeInMemoryProviderSymbolRepositoryLayer([
+  { assetId: aaplId, target: { providerId: "eodhd", symbol: aaplSymbol } },
 ]);
 
 describe("ProviderSymbolRepository (in-memory)", () => {
@@ -24,7 +24,7 @@ describe("ProviderSymbolRepository (in-memory)", () => {
       }).pipe(Effect.provide(repoLayer)),
     );
 
-    expect(target).toEqual({ provider: "eodhd", symbol: "AAPL.US" });
+    expect(target).toEqual({ providerId: "eodhd", symbol: "AAPL.US" });
   });
 
   it("fails with AssetNotFoundForProviderError when unmapped", async () => {

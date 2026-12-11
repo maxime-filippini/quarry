@@ -1,6 +1,6 @@
 import type { MarketDatasetId } from "@quarry/domain";
 import { Data } from "effect";
-import type { ProviderId } from "#/symbols.ts";
+import type { ProviderId } from "#/providers/types.ts";
 
 // Provider-agnostic fetch errors
 

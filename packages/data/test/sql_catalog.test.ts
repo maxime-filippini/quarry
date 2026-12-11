@@ -18,14 +18,11 @@ import {
   DatasetRouter,
   FX_RATE_PROVIDER_ID,
   resolveFxProvider,
+  resolveFxProviderTarget,
   sqlDatasetRouterLayer,
 } from "#/routing.ts";
 import { ObjectNotFoundError, ObjectStore } from "#/storage.ts";
-import {
-  ProviderSymbolRepository,
-  resolveFxProviderTarget,
-  sqlProviderSymbolRepositoryLayer,
-} from "#/symbols.ts";
+import { ProviderSymbolRepository, sqlProviderSymbolRepositoryLayer } from "#/symbols.ts";
 import { DatasetWriter } from "#/writer.ts";
 import { makeTestSqliteClientLayer, makeTestSqliteDatabase, SEED_SQL } from "./helpers/sqlite.ts";
 
@@ -321,7 +318,7 @@ describe("sqlProviderSymbolRepositoryLayer", () => {
     );
 
     expect(result.vwce).toEqual({
-      provider: "eodhd",
+      providerId: "eodhd",
       symbol: Schema.decodeUnknownSync(EodhdSymbol)("VWCE.XETRA"),
     });
     expect(result.missing._tag).toBe("AssetNotFoundForProviderError");
@@ -349,7 +346,7 @@ describe("sqlProviderSymbolRepositoryLayer", () => {
     const pair = decodeFxPair("EUR-USD");
     expect(resolveFxProvider(pair)).toBe(FX_RATE_PROVIDER_ID);
     expect(resolveFxProviderTarget(pair, "eodhd")).toEqual({
-      provider: "eodhd",
+      providerId: "eodhd",
       symbol: "EURUSD.FOREX",
     });
   });

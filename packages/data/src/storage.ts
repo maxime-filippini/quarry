@@ -4,14 +4,6 @@
 
 import { ByteSize, Context, Data, Effect, FileSystem, Layer, Path, Stream } from "effect";
 
-export interface ObjectStoreImpl {
-  readonly get: (key: string) => Effect.Effect<StoredObject, ObjectNotFoundError | StorageError>;
-  readonly put: (
-    key: string,
-    body: string | Uint8Array,
-    options?: { readonly contentType?: string },
-  ) => Effect.Effect<void, StorageError>;
-}
 export class StorageError extends Data.TaggedError("StorageError")<{
   readonly key: string;
   readonly operation: keyof ObjectStoreImpl;
@@ -30,6 +22,15 @@ export type StoredObject = {
   readonly bytes: () => Effect.Effect<Uint8Array, StorageError>;
   readonly text: () => Effect.Effect<string, StorageError>;
 };
+
+export interface ObjectStoreImpl {
+  readonly get: (key: string) => Effect.Effect<StoredObject, ObjectNotFoundError | StorageError>;
+  readonly put: (
+    key: string,
+    body: string | Uint8Array,
+    options?: { readonly contentType?: string },
+  ) => Effect.Effect<void, StorageError>;
+}
 
 export class ObjectStore extends Context.Service<ObjectStore, ObjectStoreImpl>()(
   "@quarry/data/storage/ObjectStore",

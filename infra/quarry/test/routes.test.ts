@@ -3,7 +3,7 @@ import {
   AssetRepositoryError,
   EodhdSymbol,
   makeInMemoryAssetRepositoryLayer,
-  makeInMemoryProviderSymbolRepository,
+  makeInMemoryProviderSymbolRepositoryLayer,
   makeInMemoryRouter,
   ObjectNotFoundError,
   ObjectStore,
@@ -88,10 +88,10 @@ const makeTestHandler = async (overrides?: {
     makeInMemoryRouter({
       defaultProviders: overrides?.defaultProviders ?? { eod_prices: "eodhd" },
     }),
-    makeInMemoryProviderSymbolRepository([
+    makeInMemoryProviderSymbolRepositoryLayer([
       {
         assetId: aapl.id,
-        target: { provider: "eodhd", symbol: decodeEodhdSymbol("AAPL.US") },
+        target: { providerId: "eodhd", symbol: decodeEodhdSymbol("AAPL.US") },
       },
     ]),
     overrides?.objectStore ?? store.layer,
@@ -138,7 +138,7 @@ describe("worker HTTP routes", () => {
       asset: aapl,
       datasetId: "eod_prices",
       providerId: "eodhd",
-      target: { provider: "eodhd", symbol: "AAPL.US" },
+      target: { providerId: "eodhd", symbol: "AAPL.US" },
     });
   });
 

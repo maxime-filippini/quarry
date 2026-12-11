@@ -1,6 +1,5 @@
 import { Context, Data, Effect, Layer } from "effect";
-import { type ProviderId } from "#/symbols.ts";
-import { type FetchPayload } from "#/providers/types.ts";
+import type { FetchPayload, ProviderId } from "#/providers/types.ts";
 import { ObjectStore } from "#/storage.ts";
 
 export const rawDatasetKey = (providerId: ProviderId, key: string): string =>

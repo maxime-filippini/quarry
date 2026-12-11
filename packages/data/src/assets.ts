@@ -2,7 +2,7 @@ import { type Asset, AssetId, CashAsset, CurrencyFromCode, SecurityAsset } from 
 import { Context, Data, Effect, Layer, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 
-const SQL_IN_CHUNK_SIZE = 50;
+// Errors ----------------------------------------------------------------------
 
 export class AssetNotFoundError extends Data.TaggedError("AssetNotFoundError")<{
   readonly assetId: AssetId;
@@ -17,30 +17,7 @@ export class AssetAlreadyExistsError extends Data.TaggedError("AssetAlreadyExist
   readonly assetId: AssetId;
 }> {}
 
-/** Wraps any SQL or schema failure of `operation` into an `AssetRepositoryError`. */
-const mapRepositoryError = (operation: AssetRepositoryError["operation"]) =>
-  Effect.mapError((cause: unknown) => new AssetRepositoryError({ operation, cause }));
-
-// Stored representation ------------------------------------------------------
-//
-// Codecs between an `assets` row (Encoded) and the domain `Asset` (Type). The
-// row stores the currency as its ISO code under `quote_currency`. A cash row's
-// `status` is NULL: it is dropped on decode (excess keys are ignored) and left
-// out on encode, so the column defaults to NULL.
-
-const StoredCashAsset = CashAsset.pipe(
-  Schema.fieldsAssign({ quoteCurrency: CurrencyFromCode }),
-  Schema.encodeKeys({ quoteCurrency: "quote_currency" }),
-);
-
-const StoredSecurityAsset = SecurityAsset.pipe(
-  Schema.fieldsAssign({ quoteCurrency: CurrencyFromCode }),
-  Schema.encodeKeys({ quoteCurrency: "quote_currency" }),
-);
-
-const StoredAsset = Schema.Union([StoredCashAsset, StoredSecurityAsset]);
-
-// Service ----------------------------------------------------------------------
+// Service ---------------------------------------------------------------------
 
 export interface AssetLookupResult {
   readonly found: ReadonlyMap<AssetId, Asset>;
@@ -63,7 +40,32 @@ export class AssetRepository extends Context.Service<AssetRepository, AssetRepos
   "@quarry/data/assets/AssetRepository",
 ) {}
 
-// SQL implementation -----------------------------------------------------------
+// Stored representation -------------------------------------------------------
+//
+// Codecs between an `assets` row (Encoded) and the domain `Asset` (Type). The
+// row stores the currency as its ISO code under `quote_currency`. A cash row's
+// `status` is NULL: it is dropped on decode (excess keys are ignored) and left
+// out on encode, so the column defaults to NULL.
+
+const StoredCashAsset = CashAsset.pipe(
+  Schema.fieldsAssign({ quoteCurrency: CurrencyFromCode }),
+  Schema.encodeKeys({ quoteCurrency: "quote_currency" }),
+);
+
+const StoredSecurityAsset = SecurityAsset.pipe(
+  Schema.fieldsAssign({ quoteCurrency: CurrencyFromCode }),
+  Schema.encodeKeys({ quoteCurrency: "quote_currency" }),
+);
+
+const StoredAsset = Schema.Union([StoredCashAsset, StoredSecurityAsset]);
+
+// SQL implementation ----------------------------------------------------------
+
+const SQL_IN_CHUNK_SIZE = 50;
+
+/** Wraps any SQL or schema failure of `operation` into an `AssetRepositoryError`. */
+const mapRepositoryError = (operation: AssetRepositoryError["operation"]) =>
+  Effect.mapError((cause: unknown) => new AssetRepositoryError({ operation, cause }));
 
 export const sqlAssetRepositoryLayer = Layer.effect(
   AssetRepository,
@@ -144,7 +146,7 @@ export const sqlAssetRepositoryLayer = Layer.effect(
   }),
 );
 
-// In-memory implementation -----------------------------------------------------
+// In-memory implementation ----------------------------------------------------
 
 /**
  * In-memory `AssetRepository` for tests and scripts. Each build of the layer

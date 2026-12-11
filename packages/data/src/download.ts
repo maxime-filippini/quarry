@@ -9,10 +9,10 @@ import {
 } from "@quarry/domain";
 import { Effect, Match } from "effect";
 import { AssetRepository } from "#/assets.ts";
-import { DatasetRouter, resolveFxProvider } from "#/routing.ts";
+import { DatasetRouter, resolveFxProvider, resolveFxProviderTarget } from "#/routing.ts";
 import { DatasetWriter } from "#/writer.ts";
 import { Fetcher } from "#/providers/fetcher.ts";
-import { ProviderSymbolRepository, resolveFxProviderTarget } from "#/symbols.ts";
+import { ProviderSymbolRepository } from "#/symbols.ts";
 
 export type DownloadDatasetParams = {
   readonly assetId: AssetId;
