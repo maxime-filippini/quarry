@@ -15,12 +15,22 @@ export class AssetNotFoundForProviderError extends Data.TaggedError(
 export class ProviderSymbolRepositoryError extends Data.TaggedError(
   "ProviderSymbolRepositoryError",
 )<{
+  readonly operation: "getSymbol" | "create";
   readonly cause: unknown;
+}> {}
+
+export class ProviderSymbolConflictError extends Data.TaggedError("ProviderSymbolConflictError")<{
+  readonly assetId: AssetId;
+  readonly target: ProviderTarget;
 }> {}
 
 // Service ---------------------------------------------------------------------
 
 export interface ProviderSymbolRepositoryImpl {
+  readonly create: (
+    assetId: AssetId,
+    target: ProviderTarget,
+  ) => Effect.Effect<ProviderTarget, ProviderSymbolRepositoryError | ProviderSymbolConflictError>;
   readonly getSymbol: (
     assetId: AssetId,
     provider: ProviderId,
@@ -79,11 +89,42 @@ export const sqlProviderSymbolRepositoryLayer = Layer.effect(
       `,
     });
 
+    const insertSymbol = SqlSchema.findOneOption({
+      Request: StoredProviderSymbol,
+      Result: StoredProviderSymbol,
+      execute: (row) => sql`
+        INSERT INTO provider_symbols
+        ${sql.insert(row)}
+        ON CONFLICT DO NOTHING
+        RETURNING asset_id, provider_id, symbol
+      `,
+    });
+
+    // Members
+    const create: ProviderSymbolRepositoryImpl["create"] = Effect.fn(
+      "SqlProviderSymbolRepository.create",
+    )(function* (assetId, target) {
+      const inserted = yield* insertSymbol({ assetId, target }).pipe(
+        Effect.mapError(
+          (cause) => new ProviderSymbolRepositoryError({ operation: "create", cause }),
+        ),
+      );
+
+      // Case where nothing was inserted, i.e. there was a conflict
+      if (Option.isNone(inserted)) {
+        return yield* new ProviderSymbolConflictError({ assetId, target });
+      }
+
+      return inserted.value.target;
+    });
+
     const getSymbol: ProviderSymbolRepositoryImpl["getSymbol"] = Effect.fn(
       "SqlProviderSymbolRepository.getSymbol",
     )(function* (assetId, providerId) {
       const row = yield* findSymbol({ assetId, providerId }).pipe(
-        Effect.mapError((cause) => new ProviderSymbolRepositoryError({ cause })),
+        Effect.mapError(
+          (cause) => new ProviderSymbolRepositoryError({ operation: "getSymbol", cause }),
+        ),
       );
 
       if (Option.isNone(row)) {
@@ -93,7 +134,7 @@ export const sqlProviderSymbolRepositoryLayer = Layer.effect(
       return row.value.target;
     });
 
-    return ProviderSymbolRepository.of({ getSymbol });
+    return ProviderSymbolRepository.of({ create, getSymbol });
   }),
 );
 
@@ -109,6 +150,30 @@ export const makeInMemoryProviderSymbolRepositoryLayer = (
 ) =>
   Layer.sync(ProviderSymbolRepository, () => {
     const store = new Map(seed.map((e) => [`${e.target.providerId}:${e.assetId}`, e.target]));
+    const symbolOwners = new Map(
+      seed.map((e) => [`${e.target.providerId}:${e.target.symbol}`, e.assetId]),
+    );
+
+    const create: ProviderSymbolRepositoryImpl["create"] = Effect.fn(
+      "InMemoryProviderSymbolRepository.create",
+    )(function* (assetId, target) {
+      const key = `${target.providerId}:${assetId}`;
+
+      if (store.has(key)) {
+        return yield* new ProviderSymbolConflictError({ assetId, target });
+      }
+
+      const symbolKey = `${target.providerId}:${target.symbol}`;
+
+      if (symbolOwners.has(symbolKey)) {
+        return yield* new ProviderSymbolConflictError({ assetId, target });
+      }
+
+      store.set(key, target);
+      symbolOwners.set(symbolKey, assetId);
+
+      return target;
+    });
 
     const getSymbol: ProviderSymbolRepositoryImpl["getSymbol"] = Effect.fn(
       "InMemoryProviderSymbolRepository.getSymbol",
@@ -122,5 +187,5 @@ export const makeInMemoryProviderSymbolRepositoryLayer = (
       return yield* new AssetNotFoundForProviderError({ assetId, providerId });
     });
 
-    return ProviderSymbolRepository.of({ getSymbol });
+    return ProviderSymbolRepository.of({ create, getSymbol });
   });

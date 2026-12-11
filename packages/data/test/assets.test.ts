@@ -137,4 +137,48 @@ describe("AssetRepository (in-memory)", () => {
       expect([...seed.keys()]).toEqual([aapl.id]);
     });
   });
+
+  describe("delete", () => {
+    it("removes the asset so getById no longer finds it", async () => {
+      const error = await Effect.runPromise(
+        Effect.gen(function* () {
+          const repo = yield* AssetRepository;
+          yield* repo.delete(aapl.id);
+          return yield* Effect.flip(repo.getById(aapl.id));
+        }).pipe(Effect.provide(repoLayer)),
+      );
+
+      expect(error._tag).toBe("AssetNotFoundError");
+    });
+
+    it("succeeds when the asset does not exist", async () => {
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const repo = yield* AssetRepository;
+          yield* repo.delete(decodeAssetId("MISSING"));
+          return yield* repo.getByIds([aapl.id, eurCash.id]);
+        }).pipe(Effect.provide(repoLayer)),
+      );
+
+      expect(result.found.size).toBe(2);
+    });
+
+    it("starts every provide of the layer from the seed", async () => {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const repo = yield* AssetRepository;
+          yield* repo.delete(aapl.id);
+        }).pipe(Effect.provide(repoLayer)),
+      );
+
+      const asset = await Effect.runPromise(
+        Effect.gen(function* () {
+          const repo = yield* AssetRepository;
+          return yield* repo.getById(aapl.id);
+        }).pipe(Effect.provide(repoLayer)),
+      );
+
+      expect(asset).toEqual(aapl);
+    });
+  });
 });

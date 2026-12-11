@@ -9,7 +9,7 @@ export class AssetNotFoundError extends Data.TaggedError("AssetNotFoundError")<{
 }> {}
 
 export class AssetRepositoryError extends Data.TaggedError("AssetRepositoryError")<{
-  readonly operation: "getById" | "getByIds" | "create";
+  readonly operation: "getById" | "getByIds" | "create" | "delete";
   readonly cause: unknown;
 }> {}
 
@@ -34,6 +34,7 @@ export interface AssetRepositoryImpl {
   readonly create: (
     asset: Asset,
   ) => Effect.Effect<Asset, AssetAlreadyExistsError | AssetRepositoryError>;
+  readonly delete: (assetId: AssetId) => Effect.Effect<void, AssetRepositoryError>;
 }
 
 export class AssetRepository extends Context.Service<AssetRepository, AssetRepositoryImpl>()(
@@ -94,6 +95,11 @@ export const sqlAssetRepositoryLayer = Layer.effect(
         sql`INSERT INTO assets ${sql.insert(row)} ON CONFLICT (id) DO NOTHING RETURNING id`,
     });
 
+    const deleteAsset = SqlSchema.void({
+      Request: AssetId,
+      execute: (assetId) => sql`DELETE FROM assets WHERE id = ${assetId}`,
+    });
+
     const create: AssetRepositoryImpl["create"] = Effect.fn("SqlAssetRepository.create")(
       function* (asset) {
         const inserted = yield* insertAsset(asset).pipe(mapRepositoryError("create"));
@@ -142,7 +148,13 @@ export const sqlAssetRepositoryLayer = Layer.effect(
       },
     );
 
-    return AssetRepository.of({ getById, getByIds, create });
+    const delete_: AssetRepositoryImpl["delete"] = Effect.fn("SqlAssetRepository.delete")(
+      function* (assetId) {
+        return yield* deleteAsset(assetId).pipe(mapRepositoryError("delete"));
+      },
+    );
+
+    return AssetRepository.of({ getById, getByIds, create, delete: delete_ });
   }),
 );
 
@@ -197,5 +209,10 @@ export const makeInMemoryAssetRepositoryLayer = (seed: ReadonlyMap<AssetId, Asse
         return { found, missing };
       });
 
-    return AssetRepository.of({ create, getById, getByIds });
+    const delete_: AssetRepositoryImpl["delete"] = (id) =>
+      Effect.sync(() => {
+        store.delete(id);
+      });
+
+    return AssetRepository.of({ create, getById, getByIds, delete: delete_ });
   });
