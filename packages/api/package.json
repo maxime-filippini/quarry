@@ -1,0 +1,24 @@
+{
+  "name": "@quarry/api",
+  "version": "0.0.1",
+  "description": "",
+  "keywords": [],
+  "license": "ISC",
+  "author": "",
+  "type": "module",
+  "imports": {
+    "#/*": "./src/*"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "test": "vp test"
+  },
+  "dependencies": {
+    "@quarry/data": "catalog:",
+    "@quarry/domain": "catalog:",
+    "effect": "catalog:"
+  }
+}

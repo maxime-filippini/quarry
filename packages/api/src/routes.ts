@@ -98,7 +98,7 @@ export const AppRoutes = Layer.mergeAll(CatalogRoutes, ObjectStoreRoutes);
  * response mapping. Unmatched routes surface as `HttpServerError` (`RouteNotFound`)
  * so the runtime's HTTP boundary responds with 404.
  */
-export const makeWorkerHttpApp = Effect.gen(function* () {
+export const makeHttpApp = Effect.gen(function* () {
   // `HttpRouter.toHttpEffect` returns a nested effect: the outer effect builds
   // the router once, and yields the inner per-request handler (`app`) where
   // route errors live.

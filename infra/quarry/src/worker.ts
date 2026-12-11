@@ -4,7 +4,7 @@ import { makeD1CatalogLayer } from "./adapters/d1-catalog.ts";
 import { makeR2ObjectStoreLayer } from "./adapters/r2-object-store.ts";
 import { RawMarketDataBucket } from "./buckets.ts";
 import { QuarryDatabase } from "./database.ts";
-import { makeWorkerHttpApp } from "./routes.ts";
+import { makeHttpApp } from "@quarry/api";
 import { MyEmailPolicy } from "./access/my_email_policy.ts";
 import { AdminCliPolicy } from "./access/admin_cli.ts";
 import { HttpServerResponse } from "effect/http";
@@ -25,7 +25,7 @@ const handler = Effect.gen(function* () {
   const database = yield* Cloudflare.D1.QueryDatabase(QuarryDatabase);
 
   const services = Layer.mergeAll(makeR2ObjectStoreLayer(bucket), makeD1CatalogLayer(database));
-  const app = yield* makeWorkerHttpApp;
+  const app = yield* makeHttpApp;
 
   return {
     fetch: Effect.gen(function* () {

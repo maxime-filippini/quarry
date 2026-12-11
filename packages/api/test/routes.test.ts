@@ -14,7 +14,7 @@ import { type Asset, AssetId, CashAsset, currencyFromCode, SecurityAsset } from 
 import { Effect, Layer, Schema, Stream } from "effect";
 import { HttpEffect } from "effect/http";
 import { describe, expect, it } from "vite-plus/test";
-import { makeWorkerHttpApp } from "../src/routes.ts";
+import { makeHttpApp } from "#/routes.ts";
 
 const decodeAssetId = Schema.decodeUnknownSync(AssetId);
 const decodeEodhdSymbol = Schema.decodeUnknownSync(EodhdSymbol);
@@ -97,14 +97,14 @@ const makeTestHandler = async (overrides?: {
     overrides?.objectStore ?? store.layer,
   );
 
-  const app = await Effect.runPromise(makeWorkerHttpApp);
+  const app = await Effect.runPromise(makeHttpApp);
   return {
     store,
     handler: HttpEffect.toWebHandler(app.pipe(Effect.provide(services))),
   };
 };
 
-describe("worker HTTP routes", () => {
+describe("HTTP routes", () => {
   it("GET /assets/:assetId returns the asset as JSON", async () => {
     const { handler } = await makeTestHandler();
     const res = await handler(new Request("http://localhost/assets/AAPL"));

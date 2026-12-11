@@ -8,7 +8,6 @@
   "type": "module",
   "main": "index.js",
   "scripts": {
-    "test": "vp test",
     "deploy:staging": "alchemy deploy --stage staging --env-file .env.staging",
     "deploy:prod": "alchemy deploy --stage prod --env-file .env.prod"
   },
@@ -16,8 +15,8 @@
     "@alchemy.run/cloudflare": "catalog:",
     "@effect/platform-bun": "catalog:",
     "@effect/platform-node": "catalog:",
+    "@quarry/api": "catalog:",
     "@quarry/data": "catalog:",
-    "@quarry/domain": "catalog:",
     "alchemy": "catalog:",
     "effect": "catalog:"
   },

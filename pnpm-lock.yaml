@@ -195,6 +195,9 @@ catalogs:
     '@effect/platform-node':
       specifier: ^4.1.6
       version: 4.1.7
+    '@quarry/api':
+      specifier: workspace:*
+      version: workspace:*
     '@quarry/data':
       specifier: workspace:*
       version: workspace:*
@@ -240,12 +243,12 @@ importers:
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.1.7(effect@4.1.7)(redis@6.4.0)
+      '@quarry/api':
+        specifier: 'catalog:'
+        version: link:../../packages/api
       '@quarry/data':
         specifier: 'catalog:'
         version: link:../../packages/data
-      '@quarry/domain':
-        specifier: 'catalog:'
-        version: link:../../packages/domain
       alchemy:
         specifier: 'catalog:'
         version: 2.0.0-beta.87(@effect/platform-bun@4.1.7(effect@4.1.7))(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.4.0))(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@26.6.11)(yaml@2.9.1))(effect@4.1.7)(ws@8.23.1)
@@ -256,6 +259,18 @@ importers:
       '@alchemy.run/test':
         specifier: 'catalog:'
         version: 2.0.0-beta.87(alchemy@2.0.0-beta.87(@effect/platform-bun@4.1.7(effect@4.1.7))(@effect/platform-node@4.1.7(effect@4.1.7)(redis@6.4.0))(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@26.6.11)(yaml@2.9.1))(effect@4.1.7)(ws@8.23.1))(effect@4.1.7)(vitest@5.1.1)
+
+  packages/api:
+    dependencies:
+      '@quarry/data':
+        specifier: 'catalog:'
+        version: link:../data
+      '@quarry/domain':
+        specifier: 'catalog:'
+        version: link:../domain
+      effect:
+        specifier: 'catalog:'
+        version: 4.1.7
 
   packages/data:
     dependencies:
