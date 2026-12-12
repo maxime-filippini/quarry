@@ -14,7 +14,7 @@ import { type Asset, AssetId, CashAsset, currencyFromCode, SecurityAsset } from 
 import { Effect, Layer, Schema, Stream } from "effect";
 import { HttpEffect } from "effect/http";
 import { describe, expect, it } from "vite-plus/test";
-import { makeHttpApp } from "#/routes.ts";
+import { makeHttpApp } from "#/app.ts";
 
 const decodeAssetId = Schema.decodeUnknownSync(AssetId);
 const decodeEodhdSymbol = Schema.decodeUnknownSync(EodhdSymbol);
@@ -165,12 +165,12 @@ describe("HTTP routes", () => {
     expect(await res.text()).toBe("No eodhd symbol for CASH:USD");
   });
 
-  it("PUT /* and GET /* store and stream raw objects with content type and length", async () => {
+  it("PUT /objects/* and GET /objects/* store and stream raw objects with content type and length", async () => {
     const { handler, store } = await makeTestHandler();
     const payload = JSON.stringify({ close: 210.5 });
 
     const putRes = await handler(
-      new Request("http://localhost/raw/eodhd/AAPL%20US.json", {
+      new Request("http://localhost/objects/raw/eodhd/AAPL%20US.json", {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: payload,
@@ -180,28 +180,30 @@ describe("HTTP routes", () => {
     expect(putRes.status).toBe(201);
     expect(store.objects.has("raw/eodhd/AAPL US.json")).toBe(true);
 
-    const getRes = await handler(new Request("http://localhost/raw/eodhd/AAPL%20US.json"));
+    const getRes = await handler(new Request("http://localhost/objects/raw/eodhd/AAPL%20US.json"));
     expect(getRes.status).toBe(200);
     expect(getRes.headers.get("content-type")).toBe("application/json");
     expect(getRes.headers.get("content-length")).toBe(String(Buffer.byteLength(payload)));
     expect(await getRes.text()).toBe(payload);
   });
 
-  it("GET /* returns 404 for missing objects and bare root path", async () => {
+  it("GET /objects/* returns 404 for missing objects and bare root path", async () => {
     const { handler } = await makeTestHandler();
 
-    const missing = await handler(new Request("http://localhost/raw/eodhd/missing.json"));
+    const missing = await handler(new Request("http://localhost/objects/raw/eodhd/missing.json"));
     expect(missing.status).toBe(404);
     expect(await missing.text()).toBe("Not found");
 
-    const root = await handler(new Request("http://localhost/"));
+    const root = await handler(new Request("http://localhost/objects"));
     expect(root.status).toBe(404);
     expect(await root.text()).toBe("Not found");
   });
 
-  it("PUT / returns 400 when object key is empty", async () => {
+  it("PUT /objects returns 400 when object key is empty", async () => {
     const { handler } = await makeTestHandler();
-    const res = await handler(new Request("http://localhost/", { method: "PUT", body: "data" }));
+    const res = await handler(
+      new Request("http://localhost/objects", { method: "PUT", body: "data" }),
+    );
 
     expect(res.status).toBe(400);
   });
@@ -211,6 +213,16 @@ describe("HTTP routes", () => {
     const res = await handler(new Request("http://localhost/assets/AAPL", { method: "POST" }));
 
     expect(res.status).toBe(404);
+  });
+
+  it("PUT outside /objects returns 404 and does not write to the object store", async () => {
+    const { handler, store } = await makeTestHandler();
+    const res = await handler(
+      new Request("http://localhost/assets/AAPL", { method: "PUT", body: "data" }),
+    );
+
+    expect(res.status).toBe(404);
+    expect(store.objects.size).toBe(0);
   });
 
   it("returns 500 on repository and storage failures", async () => {
@@ -244,7 +256,7 @@ describe("HTTP routes", () => {
     expect(assetRes.status).toBe(500);
     expect(await assetRes.text()).toBe("d1 down");
 
-    const storeRes = await handler(new Request("http://localhost/raw/eodhd/aapl.json"));
+    const storeRes = await handler(new Request("http://localhost/objects/raw/eodhd/aapl.json"));
     expect(storeRes.status).toBe(500);
   });
 });
