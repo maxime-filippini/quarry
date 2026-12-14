@@ -274,6 +274,9 @@ importers:
 
   packages/codegen:
     dependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.1.7(effect@4.1.7)(redis@6.4.0)
       '@quarry/domain':
         specifier: 'catalog:'
         version: link:../domain

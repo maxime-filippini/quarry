@@ -15,6 +15,7 @@
     "test": "vp test"
   },
   "dependencies": {
+    "@effect/platform-node": "catalog:",
     "@quarry/domain": "catalog:",
     "effect": "catalog:"
   }

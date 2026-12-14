@@ -1,66 +1,126 @@
 /**
  * Entry point for `vp run codegen` and `vp run codegen:check`.
  *
- *   vpx packages/codegen/src/cli.ts           write the generated files
- *   vpx packages/codegen/src/cli.ts --check   fail if the committed files are stale
+ *   vpx packages/codegen/src/cli.ts write   write the generated files
+ *   vpx packages/codegen/src/cli.ts check   fail if the committed files are stale
  */
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { NodeRuntime, NodeServices } from "@effect/platform-node";
+import { Console, Data, Effect, FileSystem, Path } from "effect";
+import { CliError, Command } from "effect/cli";
 import { type GeneratedFiles, generateFiles, OUTPUT_DIR } from "#/generate.ts";
 import { contracts } from "#/registry.ts";
 
-const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
-const outputDir = join(repoRoot, OUTPUT_DIR);
+// Errors ----------------------------------------------------------------------
+// `CliError.userMessage` is what `Command.run` prints for a failed handler,
+// instead of a stack trace. The process then exits with code 1.
 
-const listFiles = async (dir: string): Promise<ReadonlyArray<string>> => {
-  const entries = await readdir(dir, { recursive: true, withFileTypes: true }).catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return [];
-      throw error;
-    },
+class GenerateError extends Data.TaggedError("GenerateError")<{
+  readonly cause: unknown;
+}> {
+  override get [CliError.userMessage]() {
+    return `codegen failed: ${String(this.cause)}`;
+  }
+}
+
+class OutOfDateError extends Data.TaggedError("OutOfDateError")<{
+  readonly problems: ReadonlyArray<string>;
+}> {
+  override get [CliError.userMessage]() {
+    return [
+      `codegen:check failed: ${OUTPUT_DIR} is out of date with the Effect schemas.`,
+      ...this.problems.map((problem) => `  ${problem}`),
+      "Run `vp run codegen` and commit the result.",
+    ].join("\n");
+  }
+}
+
+// Helpers ---------------------------------------------------------------------
+
+const outputDirectory = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  const here = yield* path.fromFileUrl(new URL(import.meta.url));
+  return path.join(path.dirname(here), "../../..", OUTPUT_DIR);
+});
+
+const generate = Effect.tryPromise({
+  try: () => generateFiles(contracts),
+  catch: (cause) => new GenerateError({ cause }),
+});
+
+/** Files under `dir`, relative to it and sorted; empty if `dir` is missing. */
+const listFiles = Effect.fn("listFiles")(function* (dir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+
+  if (!(yield* fs.exists(dir))) return [];
+
+  const entries = yield* fs.readDirectory(dir, { recursive: true });
+  const files = yield* Effect.filter(
+    entries.filter((entry) => !entry.split(path.sep).includes("__pycache__")),
+    (entry) => fs.stat(path.join(dir, entry)).pipe(Effect.map((info) => info.type === "File")),
   );
-  return entries
-    .filter((entry) => entry.isFile() && !entry.parentPath.includes("__pycache__"))
-    .map((entry) => relative(dir, join(entry.parentPath, entry.name)))
-    .sort();
-};
+  return files.sort();
+});
 
-const write = async (files: GeneratedFiles) => {
+// Commands --------------------------------------------------------------------
+
+const write = Effect.fn("write")(function* (dir: string, files: GeneratedFiles) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+
   // Start from an empty directory so files of removed contracts disappear.
-  await rm(outputDir, { recursive: true, force: true });
-  for (const [path, content] of files) {
-    const target = join(outputDir, path);
-    await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, content);
+  yield* fs.remove(dir, { recursive: true, force: true });
+  for (const [file, content] of files) {
+    const target = path.join(dir, file);
+    yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+    yield* fs.writeFileString(target, content);
   }
-  console.log(`codegen: wrote ${files.size} files to ${OUTPUT_DIR}`);
-};
+  yield* Console.log(`codegen: wrote ${files.size} files to ${OUTPUT_DIR}`);
+});
 
-const check = async (files: GeneratedFiles) => {
-  const committed = await listFiles(outputDir);
+const check = Effect.fn("check")(function* (dir: string, files: GeneratedFiles) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+
   const problems: Array<string> = [];
-  for (const [path, content] of files) {
-    const current = await readFile(join(outputDir, path), "utf8").catch(() => undefined);
-    if (current === undefined) problems.push(`missing:  ${path}`);
-    else if (current !== content) problems.push(`stale:    ${path}`);
+  for (const [file, content] of files) {
+    const current = yield* fs.readFileString(path.join(dir, file)).pipe(Effect.option);
+    if (current._tag === "None") problems.push(`missing:  ${file}`);
+    else if (current.value !== content) problems.push(`stale:    ${file}`);
   }
-  for (const path of committed) {
-    if (!files.has(path)) problems.push(`unknown:  ${path}`);
+  for (const file of yield* listFiles(dir)) {
+    if (!files.has(file)) problems.push(`unknown:  ${file}`);
   }
-  if (problems.length > 0) {
-    console.error(
-      [
-        `codegen:check failed: ${OUTPUT_DIR} is out of date with the Effect schemas.`,
-        ...problems.map((problem) => `  ${problem}`),
-        "Run `vp run codegen` and commit the result.",
-      ].join("\n"),
-    );
-    process.exitCode = 1;
-    return;
-  }
-  console.log(`codegen:check: ${files.size} generated files are up to date.`);
-};
 
-const files = await generateFiles(contracts);
-await (process.argv.includes("--check") ? check(files) : write(files));
+  if (problems.length > 0) {
+    return yield* new OutOfDateError({ problems });
+  }
+  yield* Console.log(`codegen:check: ${files.size} generated files are up to date.`);
+});
+
+const writeCommand = Command.make("write", {}, () =>
+  Effect.gen(function* () {
+    yield* write(yield* outputDirectory, yield* generate);
+  }),
+).pipe(Command.withDescription(`Write the generated Python contracts to ${OUTPUT_DIR}`));
+
+const checkCommand = Command.make("check", {}, () =>
+  Effect.gen(function* () {
+    yield* check(yield* outputDirectory, yield* generate);
+  }),
+).pipe(
+  Command.withDescription("Fail if the committed generated files differ from the Effect schemas"),
+);
+
+const rootCommand = Command.make("codegen").pipe(
+  Command.withDescription(
+    "Generate Python contracts (pydantic, polars) from Quarry's Effect schemas",
+  ),
+  Command.withSubcommands([writeCommand, checkCommand]),
+);
+
+rootCommand.pipe(
+  Command.run({ version: "0.0.1" }),
+  Effect.provide(NodeServices.layer),
+  NodeRuntime.runMain,
+);
