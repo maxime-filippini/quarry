@@ -15,10 +15,10 @@ import { contracts } from "#/registry.ts";
 // instead of a stack trace. The process then exits with code 1.
 
 class GenerateError extends Data.TaggedError("GenerateError")<{
-  readonly cause: unknown;
+  readonly cause: { readonly message: string };
 }> {
   override get [CliError.userMessage]() {
-    return `codegen failed: ${String(this.cause)}`;
+    return `codegen failed: ${this.cause.message}`;
   }
 }
 
@@ -42,10 +42,9 @@ const outputDirectory = Effect.gen(function* () {
   return path.join(path.dirname(here), "../../..", OUTPUT_DIR);
 });
 
-const generate = Effect.tryPromise({
-  try: () => generateFiles(contracts),
-  catch: (cause) => new GenerateError({ cause }),
-});
+const generate = generateFiles(contracts).pipe(
+  Effect.mapError((cause) => new GenerateError({ cause })),
+);
 
 /** Files under `dir`, relative to it and sorted; empty if `dir` is missing. */
 const listFiles = Effect.fn("listFiles")(function* (dir: string) {

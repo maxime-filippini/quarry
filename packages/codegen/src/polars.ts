@@ -8,7 +8,7 @@
  * therefore reported separately, and the Python file exposes the columns that
  * must not contain nulls as their own constant.
  */
-import type { JsonSchema } from "effect";
+import { Data, Effect, type JsonSchema } from "effect";
 
 export interface PolarsColumn {
   readonly name: string;
@@ -18,10 +18,13 @@ export interface PolarsColumn {
   readonly nullable: boolean;
 }
 
-export class PolarsMappingError extends Error {
-  constructor(path: string, reason: string) {
-    super(`Cannot map ${path} to a polars dtype: ${reason}`);
-    this.name = "PolarsMappingError";
+export class PolarsMappingError extends Data.TaggedError("PolarsMappingError")<{
+  /** JSON pointer to the schema that has no polars equivalent. */
+  readonly path: string;
+  readonly reason: string;
+}> {
+  override get message() {
+    return `Cannot map ${this.path} to a polars dtype: ${this.reason}`;
   }
 }
 
@@ -29,15 +32,19 @@ type Schema = JsonSchema.JsonSchema;
 
 const isNullSchema = (schema: Schema) => schema.type === "null";
 
-const resolve = (schema: Schema, definitions: JsonSchema.Definitions, path: string): Schema => {
+const resolve = (
+  schema: Schema,
+  definitions: JsonSchema.Definitions,
+  path: string,
+): Effect.Effect<Schema, PolarsMappingError> => {
   const ref = schema.$ref;
-  if (typeof ref !== "string") return schema;
+  if (typeof ref !== "string") return Effect.succeed(schema);
   const name = ref.replace(/^#\/\$defs\//, "");
   const target = definitions[name];
   if (target === undefined || name === ref) {
-    throw new PolarsMappingError(path, `unresolved reference ${ref}`);
+    return Effect.fail(new PolarsMappingError({ path, reason: `unresolved reference ${ref}` }));
   }
-  return resolve(target, definitions, path);
+  return Effect.suspend(() => resolve(target, definitions, path));
 };
 
 /**
@@ -45,31 +52,101 @@ const resolve = (schema: Schema, definitions: JsonSchema.Definitions, path: stri
  * `anyOf: [X, { type: "null" }]` (what Effect emits for `Schema.NullOr`) and
  * `type: [T, "null"]`.
  */
-const unwrapNullable = (schema: Schema, path: string): { schema: Schema; nullable: boolean } => {
+const unwrapNullable = (
+  schema: Schema,
+  path: string,
+): Effect.Effect<{ schema: Schema; nullable: boolean }, PolarsMappingError> => {
   const union = schema.anyOf ?? schema.oneOf;
   if (Array.isArray(union)) {
     const members = union as ReadonlyArray<Schema>;
     const nonNull = members.filter((member) => !isNullSchema(member));
     if (nonNull.length !== 1) {
-      throw new PolarsMappingError(
-        path,
-        "unions other than `X | null` have no polars equivalent (a column has one dtype)",
+      return Effect.fail(
+        new PolarsMappingError({
+          path,
+          reason: "unions other than `X | null` have no polars equivalent (a column has one dtype)",
+        }),
       );
     }
-    return { schema: nonNull[0], nullable: nonNull.length !== members.length };
+    return Effect.succeed({ schema: nonNull[0], nullable: nonNull.length !== members.length });
   }
   if (Array.isArray(schema.type)) {
     const types = schema.type as ReadonlyArray<string>;
     const nonNull = types.filter((type) => type !== "null");
     if (nonNull.length !== 1) {
-      throw new PolarsMappingError(path, `type ${JSON.stringify(types)} is not a single type`);
+      return Effect.fail(
+        new PolarsMappingError({
+          path,
+          reason: `type ${JSON.stringify(types)} is not a single type`,
+        }),
+      );
     }
-    return { schema: { ...schema, type: nonNull[0] }, nullable: nonNull.length !== types.length };
+    return Effect.succeed({
+      schema: { ...schema, type: nonNull[0] },
+      nullable: nonNull.length !== types.length,
+    });
   }
-  return { schema, nullable: false };
+  return Effect.succeed({ schema, nullable: false });
 };
 
 const pyString = (value: string) => JSON.stringify(value);
+
+/** The polars dtype (as Python source) of a resolved, non-null schema. */
+const dtypeOf = (
+  schema: Schema,
+  definitions: JsonSchema.Definitions,
+  path: string,
+): Effect.Effect<string, PolarsMappingError> => {
+  switch (schema.type) {
+    case "string": {
+      if (Array.isArray(schema.enum)) {
+        const members = (schema.enum as ReadonlyArray<string>).map(pyString).join(", ");
+        return Effect.succeed(`pl.Enum([${members}])`);
+      }
+      switch (schema.format) {
+        case "date":
+          return Effect.succeed("pl.Date");
+        case "date-time":
+          return Effect.succeed(`pl.Datetime("us", "UTC")`);
+        default:
+          return Effect.succeed("pl.String");
+      }
+    }
+    case "integer":
+      return Effect.succeed("pl.Int64");
+    case "number":
+      return Effect.succeed("pl.Float64");
+    case "boolean":
+      return Effect.succeed("pl.Boolean");
+    case "null":
+      return Effect.succeed("pl.Null");
+    case "array": {
+      const items = schema.items;
+      if (items === undefined || typeof items !== "object" || Array.isArray(items)) {
+        return Effect.fail(
+          new PolarsMappingError({ path, reason: "arrays need a single `items` schema" }),
+        );
+      }
+      return toPolarsDtype(items as Schema, definitions, `${path}/items`).pipe(
+        Effect.map((inner) => `pl.List(${inner.dtype})`),
+      );
+    }
+    case "object":
+      return toPolarsColumns(schema, definitions, path).pipe(
+        Effect.map((columns) => {
+          const fields = columns.map((column) => `${pyString(column.name)}: ${column.dtype}`);
+          return `pl.Struct({${fields.join(", ")}})`;
+        }),
+      );
+    default:
+      return Effect.fail(
+        new PolarsMappingError({
+          path,
+          reason: `unsupported schema ${JSON.stringify(schema)} (polars needs a concrete type)`,
+        }),
+      );
+  }
+};
 
 /**
  * Maps one JSON Schema to a polars dtype (as Python source) plus whether the
@@ -79,54 +156,14 @@ export const toPolarsDtype = (
   input: Schema,
   definitions: JsonSchema.Definitions,
   path = "#",
-): { dtype: string; nullable: boolean } => {
-  const { schema: unwrapped, nullable } = unwrapNullable(resolve(input, definitions, path), path);
-  const schema = resolve(unwrapped, definitions, path);
-  const dtype = (() => {
-    switch (schema.type) {
-      case "string": {
-        if (Array.isArray(schema.enum)) {
-          return `pl.Enum([${(schema.enum as ReadonlyArray<string>).map(pyString).join(", ")}])`;
-        }
-        switch (schema.format) {
-          case "date":
-            return "pl.Date";
-          case "date-time":
-            return `pl.Datetime("us", "UTC")`;
-          default:
-            return "pl.String";
-        }
-      }
-      case "integer":
-        return "pl.Int64";
-      case "number":
-        return "pl.Float64";
-      case "boolean":
-        return "pl.Boolean";
-      case "null":
-        return "pl.Null";
-      case "array": {
-        const items = schema.items;
-        if (items === undefined || typeof items !== "object" || Array.isArray(items)) {
-          throw new PolarsMappingError(path, "arrays need a single `items` schema");
-        }
-        const inner = toPolarsDtype(items as Schema, definitions, `${path}/items`);
-        return `pl.List(${inner.dtype})`;
-      }
-      case "object": {
-        const columns = toPolarsColumns(schema, definitions, path);
-        const fields = columns.map((column) => `${pyString(column.name)}: ${column.dtype}`);
-        return `pl.Struct({${fields.join(", ")}})`;
-      }
-      default:
-        throw new PolarsMappingError(
-          path,
-          `unsupported schema ${JSON.stringify(schema)} (polars needs a concrete type)`,
-        );
-    }
-  })();
-  return { dtype, nullable };
-};
+): Effect.Effect<{ dtype: string; nullable: boolean }, PolarsMappingError> =>
+  Effect.gen(function* () {
+    const resolved = yield* resolve(input, definitions, path);
+    const { schema: unwrapped, nullable } = yield* unwrapNullable(resolved, path);
+    const schema = yield* resolve(unwrapped, definitions, path);
+    const dtype = yield* dtypeOf(schema, definitions, path);
+    return { dtype, nullable };
+  });
 
 /**
  * Maps an object schema to polars columns, in property order. A property that
@@ -136,24 +173,33 @@ export const toPolarsColumns = (
   input: Schema,
   definitions: JsonSchema.Definitions,
   path = "#",
-): ReadonlyArray<PolarsColumn> => {
-  const schema = resolve(input, definitions, path);
-  const properties = schema.properties as Record<string, Schema> | undefined;
-  if (schema.type !== "object" || properties === undefined) {
-    throw new PolarsMappingError(path, "only object schemas with `properties` map to columns");
-  }
-  if (typeof schema.additionalProperties === "object") {
-    throw new PolarsMappingError(
-      path,
-      "records (`additionalProperties` schemas) have no fixed columns",
+): Effect.Effect<ReadonlyArray<PolarsColumn>, PolarsMappingError> =>
+  Effect.gen(function* () {
+    const schema = yield* resolve(input, definitions, path);
+    const properties = schema.properties as Record<string, Schema> | undefined;
+    if (schema.type !== "object" || properties === undefined) {
+      return yield* new PolarsMappingError({
+        path,
+        reason: "only object schemas with `properties` map to columns",
+      });
+    }
+    if (typeof schema.additionalProperties === "object") {
+      return yield* new PolarsMappingError({
+        path,
+        reason: "records (`additionalProperties` schemas) have no fixed columns",
+      });
+    }
+    const required = new Set((schema.required as ReadonlyArray<string> | undefined) ?? []);
+    return yield* Effect.forEach(Object.entries(properties), ([name, property]) =>
+      toPolarsDtype(property, definitions, `${path}/properties/${name}`).pipe(
+        Effect.map(({ dtype, nullable }) => ({
+          name,
+          dtype,
+          nullable: nullable || !required.has(name),
+        })),
+      ),
     );
-  }
-  const required = new Set((schema.required as ReadonlyArray<string> | undefined) ?? []);
-  return Object.entries(properties).map(([name, property]) => {
-    const { dtype, nullable } = toPolarsDtype(property, definitions, `${path}/properties/${name}`);
-    return { name, dtype, nullable: nullable || !required.has(name) };
   });
-};
 
 /** `EodPrice` → `EOD_PRICE`. */
 export const toConstantCase = (name: string) =>

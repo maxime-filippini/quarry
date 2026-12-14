@@ -5,9 +5,7 @@
  * that `vp run codegen` (write them) and `vp run codegen:check` (compare them)
  * share one code path.
  */
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { Effect } from "effect";
 import { mergeDefinitions, toContractDocument } from "#/json_schema.ts";
 import { renderPolarsSchema, toConstantCase, toPolarsColumns } from "#/polars.ts";
 import { BASE_MODULE, generatePydanticModels, renderBaseModule } from "#/pydantic.ts";
@@ -24,14 +22,15 @@ const pythonHeader = (description: string) =>
 
 export type GeneratedFiles = ReadonlyMap<string, string>;
 
-export const generateFiles = async (
+export const generateFiles = Effect.fn("generateFiles")(function* (
   contracts: ReadonlyArray<Contract>,
-): Promise<GeneratedFiles> => {
+) {
   const files = new Map<string, string>();
-  const documents = contracts.map((contract) => ({
-    contract,
-    document: toContractDocument(contract, `${NOTICE} ${SOURCE}`),
-  }));
+  const documents = yield* Effect.forEach(contracts, (contract) =>
+    toContractDocument(contract, `${NOTICE} ${SOURCE}`).pipe(
+      Effect.map((document) => ({ contract, document })),
+    ),
+  );
 
   // JSON Schema documents --------------------------------------------------------
   for (const { contract, document } of documents) {
@@ -40,28 +39,23 @@ export const generateFiles = async (
 
   // pydantic -----------------------------------------------------------------
   const pydantic = documents.filter(({ contract }) => contract.targets.includes("pydantic"));
-  const workDir = await mkdtemp(join(tmpdir(), "quarry-codegen-"));
-  try {
-    const models = await generatePydanticModels(
-      mergeDefinitions(pydantic.map(({ document }) => document)),
-      workDir,
-    );
-    files.set(
-      "models.py",
-      `${pythonHeader("Pydantic v2 models for Quarry's contracts.")}\n${models}`,
-    );
-    files.set(
-      `${BASE_MODULE}.py`,
-      `${pythonHeader("Base class of the generated pydantic models.")}\n${renderBaseModule()}`,
-    );
-  } finally {
-    await rm(workDir, { recursive: true, force: true });
-  }
+  const definitions = yield* mergeDefinitions(pydantic.map(({ document }) => document));
+  const models = yield* generatePydanticModels(definitions);
+  files.set(
+    "models.py",
+    `${pythonHeader("Pydantic v2 models for Quarry's contracts.")}\n${models}`,
+  );
+  files.set(
+    `${BASE_MODULE}.py`,
+    `${pythonHeader("Base class of the generated pydantic models.")}\n${renderBaseModule()}`,
+  );
 
   // polars -------------------------------------------------------------------
   const polars = documents.filter(({ contract }) => contract.targets.includes("polars"));
-  const polarsBlocks = polars.map(({ contract, document }) =>
-    renderPolarsSchema(contract.name, toPolarsColumns({ $ref: document.$ref }, document.$defs)),
+  const polarsBlocks = yield* Effect.forEach(polars, ({ contract, document }) =>
+    toPolarsColumns({ $ref: document.$ref }, document.$defs).pipe(
+      Effect.map((columns) => renderPolarsSchema(contract.name, columns)),
+    ),
   );
   files.set(
     "polars_schemas.py",
@@ -98,5 +92,6 @@ export const generateFiles = async (
     ].join("\n"),
   );
 
-  return files;
-};
+  const result: GeneratedFiles = files;
+  return result;
+});

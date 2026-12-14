@@ -4,7 +4,7 @@
  * This is the only place that reads Effect schemas. Everything downstream
  * (pydantic, polars) works on the JSON Schema documents produced here.
  */
-import { type JsonSchema, Schema } from "effect";
+import { Data, Effect, type JsonSchema, Schema } from "effect";
 import type { Contract } from "#/registry.ts";
 
 export const DRAFT_2020_12 = "https://json-schema.org/draft/2020-12/schema";
@@ -20,6 +20,25 @@ export interface ContractDocument {
 
 export const definitionRef = (name: string) => `#/$defs/${name}`;
 
+/** A contract's schema did not compile to the JSON Schema shape codegen expects. */
+export class ContractCompileError extends Data.TaggedError("ContractCompileError")<{
+  readonly contract: string;
+  readonly reason: string;
+}> {
+  override get message() {
+    return `Cannot compile ${this.contract} to JSON Schema: ${this.reason}`;
+  }
+}
+
+/** One definition name is used for two different schemas. */
+export class DefinitionConflictError extends Data.TaggedError("DefinitionConflictError")<{
+  readonly name: string;
+}> {
+  override get message() {
+    return `Definition "${this.name}" differs between contracts. Give one of them a different identifier.`;
+  }
+}
+
 /**
  * Builds the JSON Schema document for one contract.
  *
@@ -30,24 +49,32 @@ export const definitionRef = (name: string) => `#/$defs/${name}`;
  * `onExcessProperty: "error"` emits `additionalProperties: false`, matching
  * the "forbid unknown fields" behaviour we want on the Python side.
  */
-export const toContractDocument = (contract: Contract, comment: string): ContractDocument => {
-  const document = Schema.toJsonSchemaDocument(
-    contract.schema.annotate({ identifier: contract.name }),
-    { onExcessProperty: "error" },
-  );
+export const toContractDocument = Effect.fn("toContractDocument")(function* (
+  contract: Contract,
+  comment: string,
+) {
+  const document = yield* Effect.try({
+    try: () =>
+      Schema.toJsonSchemaDocument(contract.schema.annotate({ identifier: contract.name }), {
+        onExcessProperty: "error",
+      }),
+    catch: (cause) => new ContractCompileError({ contract: contract.name, reason: String(cause) }),
+  });
   if (document.schema.$ref !== definitionRef(contract.name)) {
-    throw new Error(
-      `Expected ${contract.name} to compile to a reference to its own definition, got ${JSON.stringify(document.schema)}`,
-    );
+    return yield* new ContractCompileError({
+      contract: contract.name,
+      reason: `expected a reference to its own definition, got ${JSON.stringify(document.schema)}`,
+    });
   }
-  return {
+  const result: ContractDocument = {
     $schema: DRAFT_2020_12,
     $comment: comment,
     title: contract.name,
     $ref: definitionRef(contract.name),
     $defs: document.definitions,
   };
-};
+  return result;
+});
 
 /**
  * Merges the definitions of several documents into one pool.
@@ -59,18 +86,17 @@ export const toContractDocument = (contract: Contract, comment: string): Contrac
  */
 export const mergeDefinitions = (
   documents: ReadonlyArray<ContractDocument>,
-): JsonSchema.Definitions => {
-  const merged: Record<string, JsonSchema.JsonSchema> = {};
-  for (const document of documents) {
-    for (const [name, schema] of Object.entries(document.$defs)) {
-      const existing = merged[name];
-      if (existing !== undefined && JSON.stringify(existing) !== JSON.stringify(schema)) {
-        throw new Error(
-          `Definition "${name}" differs between contracts. Give one of them a different identifier.`,
-        );
+): Effect.Effect<JsonSchema.Definitions, DefinitionConflictError> =>
+  Effect.gen(function* () {
+    const merged: Record<string, JsonSchema.JsonSchema> = {};
+    for (const document of documents) {
+      for (const [name, schema] of Object.entries(document.$defs)) {
+        const existing = merged[name];
+        if (existing !== undefined && JSON.stringify(existing) !== JSON.stringify(schema)) {
+          return yield* new DefinitionConflictError({ name });
+        }
+        merged[name] = schema;
       }
-      merged[name] = schema;
     }
-  }
-  return merged;
-};
+    return merged;
+  });

@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 import {
   PolarsMappingError,
@@ -8,7 +9,13 @@ import {
 } from "#/polars.ts";
 
 const dtype = (schema: Record<string, unknown>, definitions = {}) =>
-  toPolarsDtype(schema, definitions);
+  Effect.runSync(toPolarsDtype(schema, definitions));
+
+const dtypeError = (schema: Record<string, unknown>) =>
+  Effect.runSync(Effect.flip(toPolarsDtype(schema, {})));
+
+const columnsError = (schema: Record<string, unknown>) =>
+  Effect.runSync(Effect.flip(toPolarsColumns(schema, {})));
 
 describe("toPolarsDtype", () => {
   it.each([
@@ -73,25 +80,28 @@ describe("toPolarsDtype", () => {
     [{ $ref: "#/$defs/Missing" }, /unresolved reference/],
     [{ type: "array", prefixItems: [{ type: "string" }] }, /single `items` schema/],
   ])("rejects %j", (schema, message) => {
-    expect(() => dtype(schema)).toThrow(PolarsMappingError);
-    expect(() => dtype(schema)).toThrow(message);
+    const error = dtypeError(schema);
+    expect(error).toBeInstanceOf(PolarsMappingError);
+    expect(error.message).toMatch(message);
   });
 });
 
 describe("toPolarsColumns", () => {
   it("keeps property order, and makes optional properties nullable", () => {
-    const columns = toPolarsColumns(
-      {
-        type: "object",
-        properties: {
-          date: { type: "string", format: "date" },
-          close: { type: "number" },
-          note: { type: "string" },
+    const columns = Effect.runSync(
+      toPolarsColumns(
+        {
+          type: "object",
+          properties: {
+            date: { type: "string", format: "date" },
+            close: { type: "number" },
+            note: { type: "string" },
+          },
+          required: ["date", "close"],
+          additionalProperties: false,
         },
-        required: ["date", "close"],
-        additionalProperties: false,
-      },
-      {},
+        {},
+      ),
     );
     expect(columns).toEqual([
       { name: "date", dtype: "pl.Date", nullable: false },
@@ -101,16 +111,16 @@ describe("toPolarsColumns", () => {
   });
 
   it("rejects records, which have no fixed columns", () => {
-    expect(() =>
-      toPolarsColumns(
-        { type: "object", properties: {}, additionalProperties: { type: "number" } },
-        {},
-      ),
-    ).toThrow(/records/);
+    const error = columnsError({
+      type: "object",
+      properties: {},
+      additionalProperties: { type: "number" },
+    });
+    expect(error.message).toMatch(/records/);
   });
 
   it("rejects schemas that are not objects", () => {
-    expect(() => toPolarsColumns({ type: "string" }, {})).toThrow(/only object schemas/);
+    expect(columnsError({ type: "string" }).message).toMatch(/only object schemas/);
   });
 });
 
