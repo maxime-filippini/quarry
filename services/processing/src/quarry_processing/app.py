@@ -6,9 +6,8 @@ belongs in pure functions that take and return data.
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
 from importlib.metadata import version
-from typing import TYPE_CHECKING, Annotated
+from typing import Annotated
 
 import polars as pl
 
@@ -22,31 +21,27 @@ from pydantic import BaseModel
 from quarry_processing.settings import Settings
 from quarry_processing.store import ObjectNotFoundError, ObjectStore, S3ObjectStore
 
-if TYPE_CHECKING:
-    from collections.abc import AsyncIterator
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    # Fail fast: a missing R2_* variable stops startup with a ValidationError
-    # naming it, instead of surfacing on the first request.
-    settings = Settings.from_env()
-    app.state.store = S3ObjectStore.from_settings(settings)
-    yield
-
-
-app = FastAPI(title="quarry-processing", lifespan=lifespan)
+app = FastAPI(title="quarry-processing")
 
 
 # Dependencies -----------------------------------------------------------------
+# `scope="lifespan"`: FastAPI builds these once, when the app starts, and every
+# request shares them. Startup fails fast: a missing R2_* variable stops it
+# with a ValidationError instead of surfacing on the first request.
 
 
-def get_store(request: Request) -> ObjectStore:
-    """The object store built at startup. Tests override this dependency."""
-    return request.app.state.store
+def get_settings() -> Settings:
+    return Settings()
 
 
-Store = Annotated[ObjectStore, Depends(get_store)]
+def get_store(
+    settings: Annotated[Settings, Depends(get_settings, scope="lifespan")],
+) -> ObjectStore:
+    """The R2 object store. Tests override this dependency."""
+    return S3ObjectStore.from_settings(settings)
+
+
+Store = Annotated[ObjectStore, Depends(get_store, scope="lifespan")]
 
 
 # Errors -----------------------------------------------------------------------

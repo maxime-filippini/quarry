@@ -3,7 +3,7 @@
 # Quarry processing container. Cloudflare Containers run linux/amd64, so build
 # with `docker build --platform linux/amd64 .` (see README.md).
 
-ARG PYTHON_IMAGE=python:3.12-slim
+ARG PYTHON_IMAGE=python:3.14-slim
 
 FROM ghcr.io/astral-sh/uv:0.9.21 AS uv
 

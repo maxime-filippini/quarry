@@ -37,18 +37,17 @@ def test_in_memory_missing_key(method: str) -> None:
 
 @pytest.fixture
 def s3() -> Iterator[tuple[S3ObjectStore, Stubber]]:
-    settings = Settings.from_env(
-        {
-            "R2_ACCOUNT_ID": "acct123",
-            "R2_ACCESS_KEY_ID": "key-id",
-            "R2_SECRET_ACCESS_KEY": "not-a-real-secret",
-            "R2_BUCKET": "bucket",
-        }
+    settings = Settings(
+        account_id="acct123",
+        access_key_id="key-id",
+        secret_access_key="not-a-real-secret",
+        bucket="bucket",
+        endpoint_url=None,
     )
     client = make_r2_client(settings)
     assert client.meta.endpoint_url == "https://acct123.r2.cloudflarestorage.com"
     with Stubber(client) as stubber:
-        yield S3ObjectStore(client, settings.r2_bucket), stubber
+        yield S3ObjectStore(client, settings.bucket), stubber
         stubber.assert_no_pending_responses()
 
 

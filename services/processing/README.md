@@ -19,8 +19,8 @@ services/processing/
 ├── pyproject.toml        # deps, ruff and pytest config
 ├── uv.lock               # committed; the image installs exactly this
 ├── src/quarry_processing/
-│   ├── app.py            # FastAPI app, lifespan, /health
-│   ├── settings.py       # R2_* env vars, parsed by a pydantic model
+│   ├── app.py            # FastAPI app, lifespan dependencies, /health
+│   ├── settings.py       # R2_* env vars, parsed by pydantic-settings
 │   ├── store.py          # ObjectStore protocol, S3 (boto3) and in-memory impls
 │   └── generated/        # (codegen, not hand-written; excluded from ruff)
 └── tests/
@@ -28,7 +28,7 @@ services/processing/
 
 ## Run, test, lint
 
-You need [uv](https://docs.astral.sh/uv/). It installs Python 3.12 if missing.
+You need [uv](https://docs.astral.sh/uv/). It installs Python 3.14 if missing.
 
 ```sh
 cd services/processing
@@ -54,7 +54,8 @@ reads the reformatted file just the same.
 ## Environment variables
 
 Parsed once at startup by `Settings` (`settings.py`). If a required one is
-missing or empty, startup fails with a validation error that names it.
+missing or empty, startup fails with a validation error that names its field
+(`account_id` for `R2_ACCOUNT_ID`), without showing any value.
 
 | Variable               | Required | Meaning                                                                    |
 | ---------------------- | -------- | -------------------------------------------------------------------------- |
@@ -98,7 +99,7 @@ docker run --rm -p 8080:8080 \
 
 The image listens on port 8080 and runs as a non-root user. The builder stage
 has uv and git (tail-lib is a git dependency). The runtime stage gets only the
-finished `.venv` on top of `python:3.12-slim`.
+finished `.venv` on top of `python:3.14-slim`.
 
 ## Wiring into Alchemy
 

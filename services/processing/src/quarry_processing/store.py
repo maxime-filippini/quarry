@@ -65,9 +65,9 @@ def make_r2_client(settings: Settings) -> Any:  # boto3 clients are untyped
     """A boto3 S3 client pointed at R2 (or at `R2_ENDPOINT_URL`)."""
     return boto3.client(
         "s3",
-        endpoint_url=settings.endpoint_url,
-        aws_access_key_id=settings.r2_access_key_id,
-        aws_secret_access_key=settings.r2_secret_access_key.get_secret_value(),
+        endpoint_url=settings.s3_endpoint_url,
+        aws_access_key_id=settings.access_key_id,
+        aws_secret_access_key=settings.secret_access_key.get_secret_value(),
         # R2 ignores the region, but botocore requires one; "auto" is R2's.
         region_name="auto",
         config=Config(
@@ -89,7 +89,7 @@ class S3ObjectStore:
 
     @classmethod
     def from_settings(cls, settings: Settings) -> S3ObjectStore:
-        return cls(make_r2_client(settings), settings.r2_bucket)
+        return cls(make_r2_client(settings), settings.bucket)
 
     def head(self, key: str) -> ObjectInfo:
         try:

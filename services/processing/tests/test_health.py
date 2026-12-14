@@ -15,10 +15,11 @@ def store() -> InMemoryObjectStore:
 
 @pytest.fixture
 def client(store: InMemoryObjectStore) -> Iterator[TestClient]:
-    # Not entered as a context manager, so the lifespan (which reads R2_* env
-    # vars and builds the S3 store) never runs; the override supplies the store.
+    # The override is in place before the app starts, so the lifespan
+    # dependencies use the in-memory store and never read R2_* env vars.
     app.dependency_overrides[get_store] = lambda: store
-    yield TestClient(app)
+    with TestClient(app) as client:
+        yield client
     app.dependency_overrides.clear()
 
 
