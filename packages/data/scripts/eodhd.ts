@@ -19,7 +19,7 @@ import { EodhdSymbol, fxPairToEodhdSymbol } from "#/providers/eodhd/schemas.ts";
 import { Fetcher } from "#/providers/fetcher.ts";
 import { makeInMemoryRouter } from "#/routing.ts";
 import { makeFsObjectStoreLayer } from "#/storage.ts";
-import { makeInMemoryProviderSymbolRepository, type SymbolMappingEntry } from "#/symbols.ts";
+import { makeInMemoryProviderSymbolRepositoryLayer, type SymbolMappingEntry } from "#/symbols.ts";
 import { DatasetWriter } from "#/writer.ts";
 
 const makeSecurityFromSymbol = (symbol: EodhdSymbol): SecurityAsset =>
@@ -109,14 +109,14 @@ const eodCommand = Command.make(
     const assetMap = new Map<AssetId, Asset>(assets.map((asset) => [asset.id, asset]));
     const symbolEntries: ReadonlyArray<SymbolMappingEntry> = symbols.map((symbol, index) => ({
       assetId: assets[index]!.id,
-      target: { provider: "eodhd", symbol },
+      target: { providerId: "eodhd", symbol },
     }));
 
     const layer = Layer.mergeAll(
       makeCoreLayer(out),
       makeInMemoryAssetRepositoryLayer(assetMap),
       makeInMemoryRouter({ defaultProviders: { eod_prices: "eodhd" } }),
-      makeInMemoryProviderSymbolRepository(symbolEntries),
+      makeInMemoryProviderSymbolRepositoryLayer(symbolEntries),
     );
 
     const results = yield* Effect.forEach(
@@ -172,7 +172,7 @@ const fxCommand = Command.make(
           const fetcher = yield* Fetcher;
           const writer = yield* DatasetWriter;
           const payload = yield* fetcher.fetch({
-            target: { provider: "eodhd", symbol: fxPairToEodhdSymbol(pair) },
+            target: { providerId: "eodhd", symbol: fxPairToEodhdSymbol(pair) },
             request: { datasetId: "fx_rate", params: { from, to } },
           });
           const output = yield* writer.write({

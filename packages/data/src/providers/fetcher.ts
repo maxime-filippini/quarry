@@ -3,17 +3,16 @@ import { Context, Effect, Layer, Match } from "effect";
 import { fetchFromEodhd } from "#/providers/eodhd/adapter.ts";
 import { EodhdClient } from "#/providers/eodhd/client.ts";
 import type { FetchError } from "#/providers/errors.ts";
-import type { FetchPayload } from "#/providers/types.ts";
-import type { ProviderTarget } from "#/symbols.ts";
+import type { FetchPayload, ProviderTarget } from "#/providers/types.ts";
 
 export type FetchParams = {
   readonly target: ProviderTarget;
   readonly request: MarketDatasetRequest;
 };
 
-export type FetcherImpl = {
+export interface FetcherImpl {
   readonly fetch: (params: FetchParams) => Effect.Effect<FetchPayload, FetchError>;
-};
+}
 
 export class Fetcher extends Context.Service<Fetcher, FetcherImpl>()(
   "@quarry/data/providers/fetcher/Fetcher",
@@ -26,7 +25,7 @@ export class Fetcher extends Context.Service<Fetcher, FetcherImpl>()(
       // The fetch function delegates to the adapters
       const fetch: FetcherImpl["fetch"] = (params) => {
         return Match.value(params.target).pipe(
-          Match.discriminatorsExhaustive("provider")({
+          Match.discriminatorsExhaustive("providerId")({
             eodhd: (t) =>
               fetchFromEodhd({
                 symbol: t.symbol,

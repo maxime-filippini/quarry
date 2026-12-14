@@ -50,7 +50,7 @@ describe("AssetRepository (in-memory)", () => {
 
     expect(error._tag).toBe("AssetNotFoundError");
     if (error._tag === "AssetNotFoundError") {
-      expect(error.id).toBe("MISSING");
+      expect(error.assetId).toBe("MISSING");
     }
   });
 
@@ -67,5 +67,118 @@ describe("AssetRepository (in-memory)", () => {
     expect(result.found.get(eurCash.id)).toEqual(eurCash);
     expect(result.found.size).toBe(2);
     expect(result.missing).toEqual([missingId]);
+  });
+
+  describe("create", () => {
+    const nvda = SecurityAsset.make({
+      id: decodeAssetId("NVDA"),
+      name: "NVIDIA Corporation",
+      quoteCurrency: currencyFromCode("USD"),
+      kind: "equity",
+      status: "active",
+    });
+
+    it("stores a new asset so getById returns it", async () => {
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const repo = yield* AssetRepository;
+          const created = yield* repo.create(nvda);
+          const read = yield* repo.getById(nvda.id);
+          return { created, read };
+        }).pipe(Effect.provide(repoLayer)),
+      );
+
+      expect(result.created).toEqual(nvda);
+      expect(result.read).toEqual(nvda);
+    });
+
+    it("fails with AssetAlreadyExistsError when the id is taken", async () => {
+      const error = await Effect.runPromise(
+        Effect.gen(function* () {
+          const repo = yield* AssetRepository;
+          return yield* Effect.flip(repo.create(aapl));
+        }).pipe(Effect.provide(repoLayer)),
+      );
+
+      expect(error._tag).toBe("AssetAlreadyExistsError");
+      if (error._tag === "AssetAlreadyExistsError") {
+        expect(error.assetId).toBe("AAPL");
+      }
+    });
+
+    it("starts every provide of the layer from the seed", async () => {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const repo = yield* AssetRepository;
+          yield* repo.create(nvda);
+        }).pipe(Effect.provide(repoLayer)),
+      );
+
+      const error = await Effect.runPromise(
+        Effect.gen(function* () {
+          const repo = yield* AssetRepository;
+          return yield* Effect.flip(repo.getById(nvda.id));
+        }).pipe(Effect.provide(repoLayer)),
+      );
+
+      expect(error._tag).toBe("AssetNotFoundError");
+    });
+
+    it("does not modify the seed map", async () => {
+      const seed = new Map<AssetId, Asset>([[aapl.id, aapl]]);
+
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const repo = yield* AssetRepository;
+          yield* repo.create(nvda);
+        }).pipe(Effect.provide(makeInMemoryAssetRepositoryLayer(seed))),
+      );
+
+      expect([...seed.keys()]).toEqual([aapl.id]);
+    });
+  });
+
+  describe("delete", () => {
+    it("removes the asset so getById no longer finds it", async () => {
+      const error = await Effect.runPromise(
+        Effect.gen(function* () {
+          const repo = yield* AssetRepository;
+          yield* repo.delete(aapl.id);
+          return yield* Effect.flip(repo.getById(aapl.id));
+        }).pipe(Effect.provide(repoLayer)),
+      );
+
+      expect(error._tag).toBe("AssetNotFoundError");
+    });
+
+    it("succeeds when the asset does not exist", async () => {
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const repo = yield* AssetRepository;
+          yield* repo.delete(decodeAssetId("MISSING"));
+          return yield* repo.getByIds([aapl.id, eurCash.id]);
+        }).pipe(Effect.provide(repoLayer)),
+      );
+
+      expect(result.found.size).toBe(2);
+    });
+
+    it("starts every provide of the layer from the seed", async () => {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const repo = yield* AssetRepository;
+          yield* repo.delete(aapl.id);
+        }).pipe(Effect.provide(repoLayer)),
+      );
+
+      const asset = await Effect.runPromise(
+        Effect.gen(function* () {
+          const repo = yield* AssetRepository;
+          return yield* repo.getById(aapl.id);
+        }).pipe(Effect.provide(repoLayer)),
+      );
+
+      expect(asset).toEqual(aapl);
+    });
   });
 });

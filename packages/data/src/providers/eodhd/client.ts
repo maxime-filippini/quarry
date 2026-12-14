@@ -20,13 +20,13 @@ export const EodhdConfig = Config.all({
 });
 
 // The interface of the client, what needs to be implemented
-type EodhdClientImpl = {
+interface EodhdClientImpl {
   readonly getEod: (params: {
     readonly symbol: EodhdSymbol;
     readonly from: IsoDate;
     readonly to: IsoDate;
   }) => Effect.Effect<ReadonlyArray<EodhdEodPriceBar>, EodhdError>;
-};
+}
 
 const mapEodhdError = (
   error: HttpClientError.HttpClientError | RateLimiter.RateLimiterError | Schema.SchemaError,

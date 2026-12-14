@@ -17,7 +17,7 @@ import { type EodhdEodPriceBar, EodhdSymbol } from "#/providers/eodhd/schemas.ts
 import { Fetcher } from "#/providers/fetcher.ts";
 import { type InMemoryRouterConfig, makeInMemoryRouter } from "#/routing.ts";
 import { ObjectNotFoundError, ObjectStore, StorageError } from "#/storage.ts";
-import { makeInMemoryProviderSymbolRepository, type SymbolMappingEntry } from "#/symbols.ts";
+import { makeInMemoryProviderSymbolRepositoryLayer, type SymbolMappingEntry } from "#/symbols.ts";
 import { DatasetWriter } from "#/writer.ts";
 
 const decodeAssetId = Schema.decodeUnknownSync(AssetId);
@@ -87,7 +87,7 @@ const makeTestHarness = (options?: {
   const symbols: ReadonlyArray<SymbolMappingEntry> = options?.symbols ?? [
     {
       assetId: aapl.id,
-      target: { provider: "eodhd", symbol: decodeEodhdSymbol("AAPL.US") },
+      target: { providerId: "eodhd", symbol: decodeEodhdSymbol("AAPL.US") },
     },
   ];
 
@@ -143,7 +143,7 @@ const makeTestHarness = (options?: {
   const layer = Layer.mergeAll(
     makeInMemoryAssetRepositoryLayer(assetMap),
     makeInMemoryRouter(routerConfig),
-    makeInMemoryProviderSymbolRepository(symbols),
+    makeInMemoryProviderSymbolRepositoryLayer(symbols),
     Fetcher.layer.pipe(Layer.provide(eodhdClientLayer)),
     DatasetWriter.layer.pipe(Layer.provide(objectStoreLayer)),
   );
@@ -185,7 +185,7 @@ describe("downloadDataset", () => {
 
     expect(error._tag).toBe("AssetNotFoundError");
     if (error._tag === "AssetNotFoundError") {
-      expect(error.id).toBe("UNKNOWN");
+      expect(error.assetId).toBe("UNKNOWN");
     }
     expect(requestedSymbols).toEqual([]);
     expect(stored.size).toBe(0);

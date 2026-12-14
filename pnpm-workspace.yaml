@@ -16,6 +16,7 @@ catalog:
   vite-plus: 1.8.0
   "@quarry/domain": workspace:*
   "@quarry/data": workspace:*
+  "@quarry/api": workspace:*
 
 overrides:
   vite@*: npm:@voidzero-dev/vite-plus-core@8.3.8001

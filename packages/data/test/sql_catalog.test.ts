@@ -18,14 +18,11 @@ import {
   DatasetRouter,
   FX_RATE_PROVIDER_ID,
   resolveFxProvider,
+  resolveFxProviderTarget,
   sqlDatasetRouterLayer,
 } from "#/routing.ts";
 import { ObjectNotFoundError, ObjectStore } from "#/storage.ts";
-import {
-  ProviderSymbolRepository,
-  resolveFxProviderTarget,
-  sqlProviderSymbolRepositoryLayer,
-} from "#/symbols.ts";
+import { ProviderSymbolRepository, sqlProviderSymbolRepositoryLayer } from "#/symbols.ts";
 import { DatasetWriter } from "#/writer.ts";
 import { makeTestSqliteClientLayer, makeTestSqliteDatabase, SEED_SQL } from "./helpers/sqlite.ts";
 
@@ -164,7 +161,7 @@ describe("sqlAssetRepositoryLayer", () => {
 
     expect(error._tag).toBe("AssetNotFoundError");
     if (error._tag === "AssetNotFoundError") {
-      expect(error.id).toBe("UNKNOWN");
+      expect(error.assetId).toBe("UNKNOWN");
     }
   });
 
@@ -226,6 +223,134 @@ describe("sqlAssetRepositoryLayer", () => {
       expect(error.operation).toBe("getById");
     }
   });
+
+  describe("create", () => {
+    const nvda = SecurityAsset.make({
+      id: decodeAssetId("NVDA"),
+      name: "NVIDIA Corporation",
+      quoteCurrency: currencyFromCode("USD"),
+      kind: "equity",
+      status: "active",
+    });
+
+    const gbpCash = CashAsset.make({
+      id: decodeAssetId("CASH:GBP"),
+      name: "Pound Sterling Cash",
+      quoteCurrency: currencyFromCode("GBP"),
+      kind: "cash",
+    });
+
+    it("inserts security and cash assets that read back unchanged", async () => {
+      const { db, catalogLayer } = makeSqlCatalogLayer();
+
+      const result = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const repo = yield* AssetRepository;
+            const created = [yield* repo.create(nvda), yield* repo.create(gbpCash)];
+            const read = [yield* repo.getById(nvda.id), yield* repo.getById(gbpCash.id)];
+            // Read the stored rows while the layer (and so the database) is still open
+            const rows = yield* Effect.sync(() =>
+              db
+                .prepare(
+                  "SELECT id, quote_currency, status FROM assets WHERE id IN ('NVDA', 'CASH:GBP') ORDER BY id",
+                )
+                .all()
+                .map((row) => ({ ...row })),
+            );
+            return { created, read, rows };
+          }).pipe(Effect.provide(catalogLayer)),
+        ),
+      );
+
+      expect(result.created).toEqual([nvda, gbpCash]);
+      expect(result.read).toEqual([nvda, gbpCash]);
+      // The currency is stored as its ISO code, and cash has a NULL status
+      expect(result.rows).toEqual([
+        { id: "CASH:GBP", quote_currency: "GBP", status: null },
+        { id: "NVDA", quote_currency: "USD", status: "active" },
+      ]);
+    });
+
+    it("fails with AssetAlreadyExistsError and keeps the stored asset when the id is taken", async () => {
+      const { catalogLayer } = makeSqlCatalogLayer();
+      const renamedAapl = SecurityAsset.make({
+        id: decodeAssetId("AAPL"),
+        name: "Not Apple",
+        quoteCurrency: currencyFromCode("EUR"),
+        kind: "etf",
+        status: "inactive",
+      });
+
+      const result = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const repo = yield* AssetRepository;
+            const error = yield* Effect.flip(repo.create(renamedAapl));
+            const stored = yield* repo.getById(renamedAapl.id);
+            return { error, stored };
+          }).pipe(Effect.provide(catalogLayer)),
+        ),
+      );
+
+      expect(result.error._tag).toBe("AssetAlreadyExistsError");
+      if (result.error._tag === "AssetAlreadyExistsError") {
+        expect(result.error.assetId).toBe("AAPL");
+      }
+      expect(result.stored.name).toBe("Apple Inc.");
+    });
+  });
+
+  describe("delete", () => {
+    it("removes the asset and cascades to its provider symbols", async () => {
+      const { db, catalogLayer } = makeSqlCatalogLayer();
+      const countSymbols = (where: string) =>
+        (
+          db.prepare(`SELECT COUNT(*) AS n FROM provider_symbols ${where}`).get() as {
+            n: number;
+          }
+        ).n;
+
+      const result = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const assets = yield* AssetRepository;
+            const symbols = yield* ProviderSymbolRepository;
+            yield* assets.delete(decodeAssetId("AAPL"));
+            const asset = yield* Effect.flip(assets.getById(decodeAssetId("AAPL")));
+            const symbol = yield* Effect.flip(symbols.getSymbol(decodeAssetId("AAPL"), "eodhd"));
+            // Count rows while the layer (and so the database) is still open
+            const counts = yield* Effect.sync(() => ({
+              aapl: countSymbols("WHERE asset_id = 'AAPL'"),
+              total: countSymbols(""),
+            }));
+            return { asset, symbol, counts };
+          }).pipe(Effect.provide(catalogLayer)),
+        ),
+      );
+
+      expect(result.asset._tag).toBe("AssetNotFoundError");
+      expect(result.symbol._tag).toBe("AssetNotFoundForProviderError");
+      // The seed maps 16 securities; only AAPL's symbol goes with it
+      expect(result.counts).toEqual({ aapl: 0, total: 15 });
+    });
+
+    it("succeeds when the asset does not exist", async () => {
+      const { catalogLayer } = makeSqlCatalogLayer();
+
+      const result = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const repo = yield* AssetRepository;
+            yield* repo.delete(decodeAssetId("MISSING"));
+            return yield* repo.getById(decodeAssetId("AAPL"));
+          }).pipe(Effect.provide(catalogLayer)),
+        ),
+      );
+
+      expect(result.id).toBe("AAPL");
+    });
+  });
 });
 
 describe("sqlProviderSymbolRepositoryLayer", () => {
@@ -244,7 +369,7 @@ describe("sqlProviderSymbolRepositoryLayer", () => {
     );
 
     expect(result.vwce).toEqual({
-      provider: "eodhd",
+      providerId: "eodhd",
       symbol: Schema.decodeUnknownSync(EodhdSymbol)("VWCE.XETRA"),
     });
     expect(result.missing._tag).toBe("AssetNotFoundForProviderError");
@@ -268,11 +393,115 @@ describe("sqlProviderSymbolRepositoryLayer", () => {
     expect(error._tag).toBe("ProviderSymbolRepositoryError");
   });
 
+  describe("create", () => {
+    const decodeEodhdSymbol = Schema.decodeUnknownSync(EodhdSymbol);
+    const nvda = SecurityAsset.make({
+      id: decodeAssetId("NVDA"),
+      name: "NVIDIA Corporation",
+      quoteCurrency: currencyFromCode("USD"),
+      kind: "equity",
+      status: "active",
+    });
+    const nvdaTarget = { providerId: "eodhd", symbol: decodeEodhdSymbol("NVDA.US") } as const;
+
+    it("inserts a symbol that reads back unchanged", async () => {
+      const { db, catalogLayer } = makeSqlCatalogLayer();
+
+      const result = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const assets = yield* AssetRepository;
+            const symbols = yield* ProviderSymbolRepository;
+            yield* assets.create(nvda);
+            const created = yield* symbols.create(nvda.id, nvdaTarget);
+            const read = yield* symbols.getSymbol(nvda.id, "eodhd");
+            // Read the stored row while the layer (and so the database) is still open
+            const rows = yield* Effect.sync(() =>
+              db
+                .prepare(
+                  "SELECT asset_id, provider_id, symbol FROM provider_symbols WHERE asset_id = 'NVDA'",
+                )
+                .all()
+                .map((row) => ({ ...row })),
+            );
+            return { created, read, rows };
+          }).pipe(Effect.provide(catalogLayer)),
+        ),
+      );
+
+      expect(result.created).toEqual(nvdaTarget);
+      expect(result.read).toEqual(nvdaTarget);
+      expect(result.rows).toEqual([{ asset_id: "NVDA", provider_id: "eodhd", symbol: "NVDA.US" }]);
+    });
+
+    it("fails with ProviderSymbolConflictError and keeps the stored symbol when the asset already has one for the provider", async () => {
+      const { catalogLayer } = makeSqlCatalogLayer();
+      const otherTarget = { providerId: "eodhd", symbol: decodeEodhdSymbol("APPLE.US") } as const;
+
+      const result = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const repo = yield* ProviderSymbolRepository;
+            const error = yield* Effect.flip(repo.create(decodeAssetId("AAPL"), otherTarget));
+            const stored = yield* repo.getSymbol(decodeAssetId("AAPL"), "eodhd");
+            return { error, stored };
+          }).pipe(Effect.provide(catalogLayer)),
+        ),
+      );
+
+      expect(result.error._tag).toBe("ProviderSymbolConflictError");
+      if (result.error._tag === "ProviderSymbolConflictError") {
+        expect(result.error.assetId).toBe("AAPL");
+        expect(result.error.target).toEqual(otherTarget);
+      }
+      expect(result.stored.symbol).toBe("AAPL.US");
+    });
+
+    it("fails with ProviderSymbolConflictError when another asset already uses the symbol", async () => {
+      const { catalogLayer } = makeSqlCatalogLayer();
+      const takenTarget = { providerId: "eodhd", symbol: decodeEodhdSymbol("AAPL.US") } as const;
+
+      const result = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const repo = yield* ProviderSymbolRepository;
+            // CASH:USD exists in the seed but has no symbol
+            const error = yield* Effect.flip(repo.create(decodeAssetId("CASH:USD"), takenTarget));
+            const lookup = yield* Effect.flip(repo.getSymbol(decodeAssetId("CASH:USD"), "eodhd"));
+            return { error, lookup };
+          }).pipe(Effect.provide(catalogLayer)),
+        ),
+      );
+
+      expect(result.error._tag).toBe("ProviderSymbolConflictError");
+      expect(result.lookup._tag).toBe("AssetNotFoundForProviderError");
+    });
+
+    it("fails with ProviderSymbolRepositoryError when the asset does not exist", async () => {
+      const { catalogLayer } = makeSqlCatalogLayer();
+
+      const error = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const repo = yield* ProviderSymbolRepository;
+            return yield* Effect.flip(repo.create(nvda.id, nvdaTarget));
+          }).pipe(Effect.provide(catalogLayer)),
+        ),
+      );
+
+      // A foreign-key failure is not a uniqueness conflict, so it is not swallowed
+      expect(error._tag).toBe("ProviderSymbolRepositoryError");
+      if (error._tag === "ProviderSymbolRepositoryError") {
+        expect(error.operation).toBe("create");
+      }
+    });
+  });
+
   it("derives FX provider targets deterministically for EODHD", () => {
     const pair = decodeFxPair("EUR-USD");
     expect(resolveFxProvider(pair)).toBe(FX_RATE_PROVIDER_ID);
     expect(resolveFxProviderTarget(pair, "eodhd")).toEqual({
-      provider: "eodhd",
+      providerId: "eodhd",
       symbol: "EURUSD.FOREX",
     });
   });

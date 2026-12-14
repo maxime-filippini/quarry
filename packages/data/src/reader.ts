@@ -6,9 +6,8 @@ import {
 } from "@quarry/domain";
 import { Context, Data, Effect, Layer, Match, type Schema } from "effect";
 import { normalizeEodhdEodPrices, normalizeEodhdFxRates } from "#/providers/eodhd/normalizer.ts";
-import type { RejectedObservation } from "#/providers/types.ts";
+import type { ProviderId, RejectedObservation } from "#/providers/types.ts";
 import { ObjectStore } from "#/storage.ts";
-import type { ProviderId } from "#/symbols.ts";
 import { rawDatasetKey } from "#/writer.ts";
 
 export class ReadError extends Data.TaggedError("ReadError")<{
@@ -49,11 +48,11 @@ export type ReadDatasetOutput<K extends MarketDatasetId = MarketDatasetId> = {
   readonly rejected: ReadonlyArray<RejectedObservation>;
 };
 
-export type DatasetReaderImpl = {
+export interface DatasetReaderImpl {
   readonly read: <K extends MarketDatasetId>(
     input: ReadDatasetInput<K>,
   ) => Effect.Effect<ReadDatasetOutput<K>, DatasetReaderError>;
-};
+}
 
 type NarrowedReadInput = {
   [K in MarketDatasetId]: ReadDatasetInput<K>;

@@ -4,20 +4,12 @@
 */
 
 import { type Asset, AssetId, type FxPair, MarketDatasetId } from "@quarry/domain";
-import { Context, Data, Effect, Layer, Option, Schema } from "effect";
+import { Context, Data, Effect, Layer, Match, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { ProviderId } from "#/symbols.ts";
+import { fxPairToEodhdSymbol } from "#/providers/eodhd/schemas.ts";
+import { ProviderId, type ProviderTarget } from "#/providers/types.ts";
 
-/** FX pairs are currently routed directly to EODHD rather than resolved per-asset in SQL. */
-export const FX_RATE_PROVIDER_ID: ProviderId = "eodhd";
-
-export const resolveFxProvider = (_pair: FxPair): ProviderId => FX_RATE_PROVIDER_ID;
-
-const RouteRow = Schema.Struct({
-  provider_id: ProviderId,
-});
-
-// Routing errors
+// Errors ----------------------------------------------------------------------
 
 export class ProviderRouteNotFoundError extends Data.TaggedError("ProviderRouteNotFoundError")<{
   readonly assetId: AssetId;
@@ -29,17 +21,40 @@ export class RouterError extends Data.TaggedError("RouterError")<{
   readonly cause: unknown;
 }> {}
 
-// Router interface
-export type DatasetRouterImpl = {
+// Service ---------------------------------------------------------------------
+
+export interface DatasetRouterImpl {
   readonly resolve: (
     asset: Asset,
     datasetId: MarketDatasetId,
   ) => Effect.Effect<ProviderId, ProviderRouteNotFoundError | RouterError>;
-};
+}
 
 export class DatasetRouter extends Context.Service<DatasetRouter, DatasetRouterImpl>()(
   "@quarry/data/router/DatasetRouter",
 ) {}
+
+// FX routing ------------------------------------------------------------------
+
+/** FX pairs are currently routed directly to EODHD rather than resolved per-asset in SQL. */
+export const FX_RATE_PROVIDER_ID: ProviderId = "eodhd";
+
+export const resolveFxProvider = (_pair: FxPair): ProviderId => FX_RATE_PROVIDER_ID;
+
+export const resolveFxProviderTarget = (pair: FxPair, provider: ProviderId): ProviderTarget =>
+  Match.value(provider).pipe(
+    Match.when("eodhd", () => ({
+      providerId: "eodhd" as const,
+      symbol: fxPairToEodhdSymbol(pair),
+    })),
+    Match.exhaustive,
+  );
+
+// SQL implementation ----------------------------------------------------------
+
+const RouteRow = Schema.Struct({
+  provider_id: ProviderId,
+});
 
 export const sqlDatasetRouterLayer = Layer.effect(
   DatasetRouter,
@@ -86,7 +101,8 @@ export const sqlDatasetRouterLayer = Layer.effect(
   }),
 );
 
-// Local router implementation
+// In-memory implementation ----------------------------------------------------
+
 export type InMemoryRouterOverride = {
   readonly assetId: AssetId;
   readonly datasetId: MarketDatasetId;
