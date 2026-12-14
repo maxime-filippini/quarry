@@ -97,10 +97,13 @@ const makeTestHandler = async (overrides?: {
     overrides?.objectStore ?? store.layer,
   );
 
+  // Build the services once so in-memory state persists across requests made
+  // through the same handler (providing the layer per request would rebuild it).
+  const context = await Effect.runPromise(Effect.scoped(Layer.build(services)));
   const app = await Effect.runPromise(makeHttpApp);
   return {
     store,
-    handler: HttpEffect.toWebHandler(app.pipe(Effect.provide(services))),
+    handler: HttpEffect.toWebHandler(app.pipe(Effect.provide(context))),
   };
 };
 
@@ -110,7 +113,7 @@ describe("HTTP routes", () => {
     const res = await handler(new Request("http://localhost/assets/AAPL"));
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual(aapl);
+    expect(await res.json()).toEqual({ ...aapl, quoteCurrency: "USD" });
   });
 
   it("GET /assets/:assetId decodes percent-encoded asset IDs", async () => {
@@ -118,7 +121,7 @@ describe("HTTP routes", () => {
     const res = await handler(new Request("http://localhost/assets/CASH%3AUSD"));
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual(usdCash);
+    expect(await res.json()).toEqual({ ...usdCash, quoteCurrency: "USD" });
   });
 
   it("GET /assets/:assetId returns 404 when the asset is missing", async () => {
@@ -258,5 +261,112 @@ describe("HTTP routes", () => {
 
     const storeRes = await handler(new Request("http://localhost/objects/raw/eodhd/aapl.json"));
     expect(storeRes.status).toBe(500);
+  });
+});
+
+describe("POST /assets", () => {
+  const msft = {
+    id: "MSFT",
+    name: "Microsoft Corp.",
+    kind: "equity",
+    status: "active",
+    quoteCurrency: "USD",
+  };
+
+  const postAsset = (body: unknown) =>
+    new Request("http://localhost/assets", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  it("creates the asset and its symbols, returning 201 with the asset", async () => {
+    const { handler } = await makeTestHandler();
+    const res = await handler(
+      postAsset({ asset: msft, symbols: [{ providerId: "eodhd", symbol: "MSFT.US" }] }),
+    );
+
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual(msft);
+
+    const route = await handler(new Request("http://localhost/assets/MSFT/route/eod_prices"));
+    expect(route.status).toBe(200);
+    expect((await route.json()).target).toEqual({ providerId: "eodhd", symbol: "MSFT.US" });
+  });
+
+  it("returns 409 when the asset already exists", async () => {
+    const { handler } = await makeTestHandler();
+    const res = await handler(postAsset({ asset: { ...msft, id: "AAPL" }, symbols: [] }));
+
+    expect(res.status).toBe(409);
+    expect(await res.text()).toBe("Asset already exists: AAPL");
+  });
+
+  it("returns 400 for an invalid body", async () => {
+    const { handler } = await makeTestHandler();
+    const res = await handler(postAsset({ asset: { ...msft, quoteCurrency: "XYZ" }, symbols: [] }));
+
+    expect(res.status).toBe(400);
+  });
+
+  it("returns 400 for unknown fields instead of silently dropping them", async () => {
+    const { handler } = await makeTestHandler();
+
+    const typo = await handler(postAsset({ asset: { ...msft, quoteCurency: "USD" }, symbols: [] }));
+    expect(typo.status).toBe(400);
+
+    const eurCash = { id: "CASH:EUR", name: "Euro Cash", kind: "cash", quoteCurrency: "EUR" };
+    const cashWithStatus = await handler(
+      postAsset({ asset: { ...eurCash, status: "active" }, symbols: [] }),
+    );
+    expect(cashWithStatus.status).toBe(400);
+    // Same cash asset without the stray `status` is valid.
+    const cash = await handler(postAsset({ asset: eurCash, symbols: [] }));
+    expect(cash.status).toBe(201);
+
+    const extraTopLevel = await handler(postAsset({ asset: msft, symbols: [], dryRun: true }));
+    expect(extraTopLevel.status).toBe(400);
+  });
+
+  it("returns 409 and rolls back the asset when a symbol conflicts", async () => {
+    const { handler } = await makeTestHandler();
+    // AAPL.US is already mapped to AAPL.
+    const res = await handler(
+      postAsset({ asset: msft, symbols: [{ providerId: "eodhd", symbol: "AAPL.US" }] }),
+    );
+
+    expect(res.status).toBe(409);
+    expect(await res.text()).toBe("Conflicting eodhd symbol AAPL.US for MSFT");
+
+    const get = await handler(new Request("http://localhost/assets/MSFT"));
+    expect(get.status).toBe(404);
+  });
+
+  it("still returns the original error when the rollback itself fails", async () => {
+    const deleted: Array<AssetId> = [];
+    const assetRepoWithFailingDelete = Layer.succeed(
+      AssetRepository,
+      AssetRepository.of({
+        getById: () =>
+          Effect.fail(new AssetRepositoryError({ operation: "getById", cause: "unused" })),
+        getByIds: () =>
+          Effect.fail(new AssetRepositoryError({ operation: "getByIds", cause: "unused" })),
+        create: (asset) => Effect.succeed(asset),
+        delete: (assetId) =>
+          Effect.sync(() => deleted.push(assetId)).pipe(
+            Effect.andThen(
+              Effect.fail(new AssetRepositoryError({ operation: "delete", cause: "d1 down" })),
+            ),
+          ),
+      }),
+    );
+
+    const { handler } = await makeTestHandler({ assetRepo: assetRepoWithFailingDelete });
+    const res = await handler(
+      postAsset({ asset: msft, symbols: [{ providerId: "eodhd", symbol: "AAPL.US" }] }),
+    );
+
+    expect(res.status).toBe(409);
+    expect(deleted).toEqual(["MSFT"]);
   });
 });

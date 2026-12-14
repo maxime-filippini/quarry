@@ -46,6 +46,17 @@ export const makeHttpApp = Effect.gen(function* () {
         Effect.succeed(HttpServerResponse.text(String(error.cause), { status: 500 })),
       StorageError: (error) =>
         Effect.succeed(HttpServerResponse.text(error.message, { status: 500 })),
+      AssetAlreadyExistsError: (error) =>
+        Effect.succeed(
+          HttpServerResponse.text(`Asset already exists: ${error.assetId}`, { status: 409 }),
+        ),
+      ProviderSymbolConflictError: (error) =>
+        Effect.succeed(
+          HttpServerResponse.text(
+            `Conflicting ${error.target.providerId} symbol ${error.target.symbol} for ${error.assetId}`,
+            { status: 409 },
+          ),
+        ),
     }),
   );
 }).pipe(Effect.scoped);

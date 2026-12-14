@@ -164,6 +164,10 @@ export const sqlAssetRepositoryLayer = Layer.effect(
  * In-memory `AssetRepository` for tests and scripts. Each build of the layer
  * starts from its own copy of `seed`, so writes never leak between provides
  * and the caller's map is never modified.
+ *
+ * Unlike the SQL schema, `delete` does not cascade to provider symbols: this
+ * layer shares no state with `makeInMemoryProviderSymbolRepositoryLayer`, so a
+ * deleted asset's symbols stay in that repository.
  */
 export const makeInMemoryAssetRepositoryLayer = (seed: ReadonlyMap<AssetId, Asset>) =>
   Layer.sync(AssetRepository, () => {
