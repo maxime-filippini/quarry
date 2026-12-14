@@ -12,7 +12,7 @@ import type { JsonSchema } from "effect";
 
 export const DATAMODEL_CODE_GENERATOR = "datamodel-code-generator==0.112.0";
 /** Matches `requires-python` of `services/processing`. */
-export const TARGET_PYTHON = "3.12";
+export const TARGET_PYTHON = "3.14";
 
 type Schema = JsonSchema.JsonSchema;
 

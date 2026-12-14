@@ -1,7 +1,7 @@
 """Puts services/processing/src on sys.path, so the generated package imports
 without installing the processing project. Run with:
 
-    uvx --python 3.12 --with pydantic --with polars pytest packages/codegen/test/python
+    uvx --python 3.14 --with pydantic --with polars pytest packages/codegen/test/python
 """
 
 import sys

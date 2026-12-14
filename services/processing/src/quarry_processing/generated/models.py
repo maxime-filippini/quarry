@@ -2,8 +2,6 @@
 # Source: the Effect schemas listed in packages/codegen/src/registry.ts.
 """Pydantic v2 models for Quarry's contracts."""
 
-from __future__ import annotations
-
 from datetime import date as date_aliased
 from typing import Annotated, Literal
 
