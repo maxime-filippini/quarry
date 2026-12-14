@@ -1,0 +1,21 @@
+{
+  "name": "@quarry/codegen",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Generates Python contracts (pydantic models, polars schemas) from Quarry's Effect schemas.",
+  "type": "module",
+  "imports": {
+    "#/*": "./src/*"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "test": "vp test"
+  },
+  "dependencies": {
+    "@quarry/domain": "catalog:",
+    "effect": "catalog:"
+  }
+}

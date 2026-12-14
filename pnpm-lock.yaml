@@ -272,6 +272,15 @@ importers:
         specifier: 'catalog:'
         version: 4.1.7
 
+  packages/codegen:
+    dependencies:
+      '@quarry/domain':
+        specifier: 'catalog:'
+        version: link:../domain
+      effect:
+        specifier: 'catalog:'
+        version: 4.1.7
+
   packages/data:
     dependencies:
       '@quarry/domain':
